@@ -1,6 +1,6 @@
 import { useState, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { uploadStatement, uploadDataset, getErrorMessage } from '../api/client'
+import { uploadStatement, uploadDataset, analyzeDocument, getErrorMessage } from '../api/client'
 import DashboardHeader from '../components/DashboardHeader'
 
 export default function Home() {
@@ -9,15 +9,17 @@ export default function Home() {
   const [loading, setLoading] = useState(false)
   const [analyzingStatus, setAnalyzingStatus] = useState('')
   const [error, setError] = useState(null)
+  const [uploadMode, setUploadMode] = useState('auto') // 'auto' | 'document'
   const inputRef = useRef(null)
   const navigate = useNavigate()
 
-  const ACCEPTED = ['.pdf', '.csv', '.xlsx', '.json']
+  const ACCEPTED = ['.pdf', '.csv', '.xlsx', '.xls', '.json', '.png', '.jpg', '.jpeg', '.tiff', '.tif']
+  const IMAGE_EXTS = ['.png', '.jpg', '.jpeg', '.tiff', '.tif']
 
   function handleFile(f) {
     const ext = '.' + f.name.split('.').pop()?.toLowerCase()
     if (!ACCEPTED.includes(ext)) {
-      setError(`Unsupported file type "${ext}". Please upload a PDF, CSV, XLSX, or JSON file.`)
+      setError(`Unsupported file type "${ext}". Please upload PDF, CSV, XLSX, JSON, PNG, JPG, or TIFF.`)
       return
     }
     if (f.size === 0) {
@@ -41,6 +43,13 @@ export default function Home() {
     setError(null)
     setAnalyzingStatus('Analyzing statement…')
     try {
+      const ext = '.' + file.name.split('.').pop()?.toLowerCase()
+      if (uploadMode === 'document' || IMAGE_EXTS.includes(ext)) {
+        setAnalyzingStatus('Extracting document text & classifying…')
+        const { session_id } = await analyzeDocument(file)
+        navigate(`/results?sid=${session_id}&mode=document`)
+        return
+      }
       try {
         const { session_id } = await uploadStatement(file)
         setAnalyzingStatus('Preparing analytics dashboard…')
@@ -79,6 +88,30 @@ export default function Home() {
 
         {/* Upload card */}
         <div className="w-full max-w-lg bg-white dark:bg-slate-900 rounded-2xl shadow-sm border border-gray-200 dark:border-slate-800 p-8">
+          <div className="flex gap-2 mb-4 bg-gray-100 dark:bg-slate-800 p-1 rounded-xl">
+            <button
+              type="button"
+              onClick={() => setUploadMode('auto')}
+              className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-medium transition-colors ${
+                uploadMode === 'auto'
+                  ? 'bg-white dark:bg-slate-900 text-gray-900 dark:text-white shadow-sm'
+                  : 'text-gray-600 dark:text-gray-400 hover:text-gray-900'
+              }`}
+            >
+              Statements & Datasets
+            </button>
+            <button
+              type="button"
+              onClick={() => setUploadMode('document')}
+              className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-medium transition-colors ${
+                uploadMode === 'document'
+                  ? 'bg-white dark:bg-slate-900 text-gray-900 dark:text-white shadow-sm'
+                  : 'text-gray-600 dark:text-gray-400 hover:text-gray-900'
+              }`}
+            >
+              Document OCR & Classification
+            </button>
+          </div>
           {/* Drop zone */}
           <div
             onDragOver={(e) => { e.preventDefault(); setDragging(true) }}
@@ -93,7 +126,7 @@ export default function Home() {
             <input
               ref={inputRef}
               type="file"
-              accept=".pdf,.csv,.xlsx,.json"
+              accept=".pdf,.csv,.xlsx,.xls,.json,.png,.jpg,.jpeg,.tiff,.tif"
               className="hidden"
               onChange={(e) => e.target.files?.[0] && handleFile(e.target.files[0])}
             />

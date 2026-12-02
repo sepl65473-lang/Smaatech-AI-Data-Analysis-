@@ -52,6 +52,10 @@ class CleaningRequest(BaseModel):
     apply: bool = False  # If True, apply; if False, just preview
 
 
+class SheetSelectRequest(BaseModel):
+    sheet_name: str
+
+
 # ---------------------------------------------------------------------------
 # POST /api/analyze — Universal file upload & analysis
 # ---------------------------------------------------------------------------
@@ -68,7 +72,11 @@ def _check_session_access(data: dict, request: Request | None):
 
 
 @router.post("/analyze")
-async def analyze_data(file: UploadFile = File(...), request: Request = None):
+async def analyze_data(
+    file: UploadFile = File(...),
+    sheet_name: str | None = Query(default=None),
+    request: Request = None,
+):
     """
     Upload any data file for universal analysis.
     Auto-detects dataset type and runs appropriate analytics.
@@ -103,9 +111,37 @@ async def analyze_data(file: UploadFile = File(...), request: Request = None):
     session_id = session_store.create()
 
     try:
-        # Extract DataFrame
+        # Extract DataFrame (with isolated per-sheet tracking for multi-sheet Excel)
+        available_sheets: list[str] = []
+        active_sheet: str | None = None
+        sheets_store: dict[str, dict] = {}
         try:
-            df = extract_dataframe(file_bytes, filename)
+            if ext in ("xlsx", "xls"):
+                raw_sheets = extract_dataframe_multi_sheet(file_bytes, filename)
+                if not raw_sheets:
+                    raise ValueError("Excel file contains no sheets.")
+                for sname, sdf in raw_sheets.items():
+                    cleaned_s = sdf.dropna(how="all").dropna(axis=1, how="all")
+                    available_sheets.append(sname)
+                    sheets_store[sname] = {
+                        "columns": [str(c) for c in cleaned_s.columns],
+                        "row_count": len(cleaned_s),
+                        "raw_data": _to_records(cleaned_s),
+                    }
+                if sheet_name is not None:
+                    if sheet_name not in raw_sheets:
+                        raise HTTPException(status_code=400, detail=f"Worksheet '{sheet_name}' not found.")
+                    active_sheet = sheet_name
+                else:
+                    active_sheet = max(
+                        available_sheets,
+                        key=lambda s: sheets_store[s]["row_count"],
+                    )
+                df = raw_sheets[active_sheet].dropna(how="all").dropna(axis=1, how="all")
+            else:
+                df = extract_dataframe(file_bytes, filename)
+        except HTTPException:
+            raise
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         df = df.dropna(how="all").dropna(axis=1, how="all")
@@ -211,6 +247,9 @@ async def analyze_data(file: UploadFile = File(...), request: Request = None):
             "row_count": len(df),
             "filename": filename,
             "generated_at": datetime.now(timezone.utc).isoformat(),
+            "available_sheets": available_sheets,
+            "active_sheet": active_sheet,
+            "sheets_store": sheets_store,
         }
         if owner_id:
             univ_payload["owner_id"] = owner_id
@@ -260,6 +299,15 @@ async def get_analysis(session_id: str, request: Request = None):
             "data_quality": data.get("data_quality"),
         }
 
+    sheet_summaries = [
+        {
+            "name": sname,
+            "row_count": sinfo.get("row_count", 0),
+            "column_count": len(sinfo.get("columns", [])),
+        }
+        for sname, sinfo in (data.get("sheets_store") or {}).items()
+    ]
+
     return {
         "analysis_type": data.get("analysis_type", "universal"),
         "dataset_type": data.get("dataset_type", "general"),
@@ -269,8 +317,79 @@ async def get_analysis(session_id: str, request: Request = None):
         "row_count": data.get("row_count"),
         "filename": data.get("filename"),
         "generated_at": data.get("generated_at"),
+        "available_sheets": data.get("available_sheets", []),
+        "active_sheet": data.get("active_sheet"),
+        "sheet_summaries": sheet_summaries,
+        "can_undo": bool(data.get("original_data")),
         "preview_data": data.get("raw_data", [])[:50],  # First 50 rows
     }
+
+
+@router.get("/analysis/{session_id}/sheets")
+async def get_sheets(session_id: str, request: Request = None):
+    """List worksheets and row/column counts for an uploaded Excel workbook."""
+    data = session_store.get(session_id)
+    if data is None:
+        raise HTTPException(status_code=404, detail="Session not found or expired.")
+    _check_session_access(data, request)
+
+    sheets_store = data.get("sheets_store") or {}
+    return {
+        "active_sheet": data.get("active_sheet"),
+        "available_sheets": data.get("available_sheets", []),
+        "sheet_summaries": [
+            {
+                "name": sname,
+                "row_count": sinfo.get("row_count", 0),
+                "column_count": len(sinfo.get("columns", [])),
+            }
+            for sname, sinfo in sheets_store.items()
+        ],
+    }
+
+
+@router.post("/analysis/{session_id}/select-sheet")
+async def select_sheet(session_id: str, payload: SheetSelectRequest, request: Request = None):
+    """Switch active worksheet and recompute isolated analytics for that sheet only."""
+    data = session_store.get(session_id)
+    if data is None:
+        raise HTTPException(status_code=404, detail="Session not found or expired.")
+    _check_session_access(data, request)
+
+    sheets_store = data.get("sheets_store") or {}
+    if payload.sheet_name not in sheets_store:
+        raise HTTPException(status_code=400, detail=f"Worksheet '{payload.sheet_name}' not found.")
+
+    sheet_entry = sheets_store[payload.sheet_name]
+    if not sheet_entry.get("raw_data"):
+        raise HTTPException(status_code=422, detail=f"Worksheet '{payload.sheet_name}' contains no data rows.")
+
+    def switch_update(current):
+        entry = current["sheets_store"][payload.sheet_name]
+        df = pd.DataFrame(entry["raw_data"])
+        dtype = detect_dataset_type(df)
+        if dtype == "financial":
+            dtype = "general"
+        quality = analyze_data_quality(df)
+        business = run_business_analysis(df, dtype)
+        current.pop("original_data", None)
+        current["active_sheet"] = payload.sheet_name
+        current["dataset_type"] = dtype
+        current["raw_data"] = entry["raw_data"]
+        current["columns"] = entry["columns"]
+        current["row_count"] = len(df)
+        current["data_quality"] = quality
+        current["business_analysis"] = business
+        return {
+            "status": "switched",
+            "active_sheet": payload.sheet_name,
+            "dataset_type": dtype,
+            "row_count": len(df),
+            "quality_score": quality["quality_score"],
+        }
+
+    _, res = session_store.update(session_id, switch_update)
+    return res
 
 
 # ---------------------------------------------------------------------------

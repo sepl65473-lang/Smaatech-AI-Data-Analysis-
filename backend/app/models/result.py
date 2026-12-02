@@ -31,6 +31,7 @@ class Metrics(BaseModel):
     largest_debit: Optional[Transaction] = None
     top_payers: list[dict] = Field(default_factory=list)
     top_payees: list[dict] = Field(default_factory=list)
+    bottom_payees: list[dict] = Field(default_factory=list)
     daily_cash_flow: list[dict] = Field(default_factory=list)
     weekly_cash_flow: list[dict] = Field(default_factory=list)
     monthly_cash_flow: list[dict] = Field(default_factory=list)

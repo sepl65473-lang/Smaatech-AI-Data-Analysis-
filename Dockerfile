@@ -22,6 +22,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
+# Install system binaries required for scanned PDF & image OCR (Tesseract + Poppler)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    tesseract-ocr \
+    poppler-utils \
+    && rm -rf /var/lib/apt/lists/*
+
 # Install Python deps first (better layer caching)
 COPY backend/requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt

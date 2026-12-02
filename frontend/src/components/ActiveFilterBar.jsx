@@ -25,7 +25,7 @@ export default function ActiveFilterBar({
     })
   }
 
-  if (filters.party) {
+  if (filters.party && filters.party !== 'All') {
     activeChips.push({
       key: 'party',
       label: `Party: ${filters.party}`,

@@ -29,7 +29,7 @@ logging.getLogger("watchfiles").setLevel(logging.WARNING)
 load_dotenv()
 
 from app.config import settings
-from app.routers import upload, results, export, analyze, auth
+from app.routers import upload, results, export, analyze, auth, documents
 
 app = FastAPI(
     title="AI Data Analysis Platform API",
@@ -105,6 +105,7 @@ app.include_router(upload.router, prefix="/api")
 app.include_router(results.router, prefix="/api")
 app.include_router(export.router, prefix="/api")
 app.include_router(analyze.router, prefix="/api")
+app.include_router(documents.router, prefix="/api")
 app.include_router(auth.router, prefix="/api")
 
 

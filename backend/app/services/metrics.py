@@ -130,6 +130,22 @@ def compute_metrics(transactions: list[Transaction]) -> Metrics:
         reverse=True,
     )[:10]
 
+    bottom_payees = sorted(
+        [
+            {
+                "payee": k,
+                "count": v["count"],
+                "amount": round(v["amount"], 2),
+                "pct": round(v["amount"] / total_spend * 100, 1) if total_spend else 0.0,
+                "first_date": min(v["dates"]).isoformat() if v["dates"] else "",
+                "last_date": max(v["dates"]).isoformat() if v["dates"] else "",
+                "avg_amount": round(v["amount"] / v["count"], 2) if v["count"] else 0.0,
+            }
+            for k, v in payee_acc.items()
+        ],
+        key=lambda x: x["amount"],
+    )[:10]
+
     # ---- Balances & Reconciliation ----
     # Sort chronological by date
     chrono = sorted(transactions, key=lambda t: t.date)
@@ -374,6 +390,7 @@ def compute_metrics(transactions: list[Transaction]) -> Metrics:
         largest_debit=largest_debit,
         top_payers=top_payers,
         top_payees=top_payees,
+        bottom_payees=bottom_payees,
         daily_cash_flow=daily_cash_flow,
         weekly_cash_flow=weekly_cash_flow,
         monthly_cash_flow=monthly_cash_flow,

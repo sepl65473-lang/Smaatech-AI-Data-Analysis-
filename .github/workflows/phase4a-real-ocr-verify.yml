@@ -1,0 +1,310 @@
+name: Phase 4A Real OCR Verification (Temporary)
+
+on:
+  push:
+    branches:
+      - feat/phase1-defect-fixes
+
+permissions:
+  contents: read
+
+jobs:
+  verify-phase4a-real-ocr:
+    if: github.ref_name == 'feat/phase1-defect-fixes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout branch
+        uses: actions/checkout@v4
+
+      - name: Validate workflow YAML 1.2 syntax and targeted trigger/guard keys
+        run: |
+          python3 -m pip install --quiet ruamel.yaml
+          python3 - << 'PYEOF'
+          from ruamel.yaml import YAML
+
+          yaml = YAML(typ="safe")
+          with open(".github/workflows/phase4a-real-ocr-verify.yml", encoding="utf-8") as f:
+              doc = yaml.load(f)
+
+          assert isinstance(doc, dict), "Workflow root must be a YAML mapping"
+          assert "on" in doc and isinstance(doc["on"], dict), "Key 'on' must be parsed as string key 'on'"
+          assert doc["on"].get("push", {}).get("branches") == ["feat/phase1-defect-fixes"], f"Unexpected push branches: {doc['on']}"
+          assert doc.get("permissions") == {"contents": "read"}, f"Unexpected permissions: {doc.get('permissions')}"
+          job = doc.get("jobs", {}).get("verify-phase4a-real-ocr", {})
+          assert job.get("if") == "github.ref_name == 'feat/phase1-defect-fixes'", f"Unexpected job guard: {job.get('if')}"
+          assert len(job.get("steps", [])) >= 8
+          print("YAML_1_2_AND_TARGETED_KEYS_VALID:", {
+              "on_push_branches": doc["on"]["push"]["branches"],
+              "permissions_contents": doc["permissions"]["contents"],
+              "job_if": job["if"],
+          })
+          PYEOF
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Verify frontend lint and production build
+        run: |
+          set -o pipefail
+          npm --prefix frontend ci --silent
+          npm --prefix frontend run lint
+          npm --prefix frontend run build
+
+      - name: Build backend Docker image from existing Dockerfile
+        run: docker build -t phase4a-ocr-verify:temp .
+
+      - name: Verify Tesseract and Poppler binaries inside container
+        run: |
+          set -o pipefail
+          docker run --rm phase4a-ocr-verify:temp sh -c "tesseract --version && pdftoppm -v"
+
+      - name: Run real unmocked OCR & live HTTP auth verification inside container
+        run: |
+          set -o pipefail
+          cat << 'EOF' > /tmp/run_real_ocr_verify.py
+          import io
+          import json
+          import os
+          import subprocess
+          import sys
+          import tempfile
+          import time
+          import urllib.request
+
+          from PIL import Image, ImageDraw, ImageFont
+          from reportlab.lib.pagesizes import letter
+          from reportlab.lib.utils import ImageReader
+          from reportlab.pdfgen import canvas
+
+          from app.services.ocr_engine import extract_document_text
+          from app.services.doc_classifier import classify_document
+
+          def render_text_image(lines: list[str], size=(1200, 900), bg="white", fg="black", rotate_deg=0) -> Image.Image:
+              img = Image.new("RGB", size, color=bg)
+              draw = ImageDraw.Draw(img)
+              font = ImageFont.load_default(size=36) if hasattr(ImageFont, "load_default") else ImageFont.load_default()
+              y = 80
+              for ln in lines:
+                  draw.text((80, y), ln, fill=fg, font=font)
+                  y += 65
+              if rotate_deg:
+                  img = img.rotate(rotate_deg, expand=True)
+              return img
+
+          def image_to_bytes(img: Image.Image, fmt: str) -> bytes:
+              buf = io.BytesIO()
+              img.save(buf, format=fmt)
+              return buf.getvalue()
+
+          def images_to_scanned_pdf(imgs: list[Image.Image]) -> bytes:
+              buf = io.BytesIO()
+              c = canvas.Canvas(buf, pagesize=letter)
+              for im in imgs:
+                  ib = io.BytesIO()
+                  im.save(ib, format="PNG")
+                  ib.seek(0)
+                  c.drawImage(ImageReader(ib), 30, 120, width=540, height=540)
+                  c.showPage()
+              c.save()
+              return buf.getvalue()
+
+          import shutil
+          ocr_tmp_dir = tempfile.mkdtemp(prefix="ocr_verify_tmp_")
+          assert os.listdir(ocr_tmp_dir) == [], "Isolated OCR temp dir did not start empty"
+          orig_tmpdir = os.environ.get("TMPDIR")
+          orig_temp = os.environ.get("TEMP")
+          orig_tmp = os.environ.get("TMP")
+          orig_py_tempdir = tempfile.tempdir
+          os.environ["TMPDIR"] = ocr_tmp_dir
+          os.environ["TEMP"] = ocr_tmp_dir
+          os.environ["TMP"] = ocr_tmp_dir
+          tempfile.tempdir = ocr_tmp_dir
+
+          try:
+              # 1. Scanned 1-page PDF (real Tesseract + Poppler, ZERO mocks)
+              inv_img = render_text_image([
+                  "TAX INVOICE",
+                  "Invoice No: INV-2026-777",
+                  "Bill To: Acme Industries",
+                  "Subtotal: 1000.00",
+                  "Grand Total: 1180.00",
+              ])
+              pdf_1p = images_to_scanned_pdf([inv_img])
+              r_1p = extract_document_text(pdf_1p, "scanned_1p.pdf")
+              c_1p = classify_document(r_1p["full_text"], "scanned_1p.pdf")
+              assert r_1p["is_scanned_document"] is True
+              assert r_1p["ocr_used"] is True
+              assert r_1p["page_count"] == 1
+              assert r_1p["overall_confidence"] >= 60.0, f"Low 1p OCR confidence: {r_1p['overall_confidence']}"
+              assert "INVOICE" in r_1p["full_text"].upper()
+
+              # 2. Scanned multi-page PDF
+              po_img = render_text_image([
+                  "PURCHASE ORDER",
+                  "PO Number: PO-2026-888",
+                  "Vendor: Alpha Supplies",
+                  "Ship To: Warehouse North",
+              ])
+              pdf_2p = images_to_scanned_pdf([inv_img, po_img])
+              r_2p = extract_document_text(pdf_2p, "scanned_2p.pdf")
+              assert r_2p["page_count"] == 2
+              assert r_2p["ocr_used"] is True
+              assert r_2p["overall_confidence"] >= 60.0, f"Low 2p OCR confidence: {r_2p['overall_confidence']}"
+              assert all(p["confidence"] >= 60.0 for p in r_2p["pages"]), f"Low per-page OCR confidence: {r_2p['pages']}"
+              assert "PURCHASE ORDER" in r_2p["full_text"].upper()
+
+              # 3. PNG & JPG images
+              png_bytes = image_to_bytes(inv_img, "PNG")
+              jpg_bytes = image_to_bytes(po_img, "JPEG")
+              r_png = extract_document_text(png_bytes, "invoice.png")
+              r_jpg = extract_document_text(jpg_bytes, "po.jpg")
+              assert r_png["overall_confidence"] >= 60.0 and "INVOICE" in r_png["full_text"].upper()
+              assert r_jpg["overall_confidence"] >= 60.0 and "PURCHASE" in r_jpg["full_text"].upper()
+
+              # 4a. Pixel-rotated PNG (90 deg) — OCR text-recognition & best-effort OSD check
+              rot_img = render_text_image([
+                  "TAX INVOICE",
+                  "Invoice No: INV-909",
+                  "Bill To: Global Logistics Ltd",
+                  "Item: Cloud Analytics License",
+                  "Subtotal: 500.00",
+                  "Grand Total: 590.00",
+              ], rotate_deg=90)
+              r_rot = extract_document_text(image_to_bytes(rot_img, "PNG"), "rotated.png")
+              rot_upper = r_rot["full_text"].upper()
+              osd_corrected = any("auto-rotated" in w.lower() for w in r_rot["warnings"])
+              assert r_rot["overall_confidence"] >= 50.0, f"Rotated OCR confidence too low: {r_rot}"
+              assert ("INVOICE" in rot_upper or "INV-909" in rot_upper), f"Expected text missing in rotated OCR: {r_rot['full_text']}"
+
+              # 4b. EXIF-rotated JPEG (Orientation=6) — deterministic orientation correction + OCR text check
+              exif_buf = io.BytesIO()
+              exif = inv_img.getexif()
+              exif[274] = 6
+              inv_img.rotate(90, expand=True).save(exif_buf, format="JPEG", exif=exif.tobytes())
+              r_exif = extract_document_text(exif_buf.getvalue(), "exif_rotated.jpg")
+              assert r_exif["overall_confidence"] >= 50.0
+              assert ("INVOICE" in r_exif["full_text"].upper() or "INV-2026" in r_exif["full_text"].upper())
+
+              # 5. Blank image
+              blank_img = Image.new("RGB", (800, 600), color="white")
+              r_blank = extract_document_text(image_to_bytes(blank_img, "PNG"), "blank.png")
+              assert len(r_blank["warnings"]) > 0
+
+              # 6. Exact isolated TMPDIR cleanup verification (no filename heuristics)
+              leaked_ocr_tmp_files = sorted(os.listdir(ocr_tmp_dir))
+              assert not leaked_ocr_tmp_files, f"Leaked OCR temp files in isolated TMPDIR: {leaked_ocr_tmp_files}"
+          finally:
+              for k, v in (("TMPDIR", orig_tmpdir), ("TEMP", orig_temp), ("TMP", orig_tmp)):
+                  if v is None:
+                      os.environ.pop(k, None)
+                  else:
+                      os.environ[k] = v
+              tempfile.tempdir = orig_py_tempdir
+              shutil.rmtree(ocr_tmp_dir, ignore_errors=True)
+
+          # 7. Genuine HTTP auth check against live uvicorn inside container (no mocks)
+          import httpx
+          ephemeral_auth_dir = tempfile.mkdtemp(prefix="ephem_auth_")
+          env = os.environ.copy()
+          env["AUTH_REQUIRED"] = "true"
+          env["AUTH_COOKIE_SECURE"] = "false"
+          env["REQUIRE_MONGODB"] = "false"
+          env["AUTH_DATA_DIR"] = ephemeral_auth_dir
+          env["AUTH_ADMIN_EMAIL"] = "ephemeral-verify@example.test"
+          env["AUTH_ADMIN_PASSWORD"] = "Ephem-Verify-Pass!2026"
+
+          uvicorn_log_path = "/work_logs/phase4a_uvicorn.log"
+          with open(uvicorn_log_path, "w", encoding="utf-8") as uv_log:
+              srv = subprocess.Popen(
+                  [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8000"],
+                  env=env,
+                  stdout=uv_log,
+                  stderr=subprocess.STDOUT,
+              )
+              try:
+                  ready = False
+                  for _ in range(30):
+                      try:
+                          with urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=1) as r:
+                              if r.status == 200:
+                                  ready = True
+                                  break
+                      except Exception:
+                          time.sleep(0.3)
+                  assert ready, "Uvicorn server did not return HTTP 200 on /health within startup timeout"
+
+                  with httpx.Client(base_url="http://127.0.0.1:8000", timeout=20.0) as hc:
+                      unauth = hc.post("/api/documents/analyze", files={"file": ("invoice.png", png_bytes, "image/png")})
+                      assert unauth.status_code == 401
+
+                      assert hc.get("/api/auth/csrf").status_code == 200
+                      csrf_tok = hc.cookies.get("sepl_csrf", "")
+                      hc.headers.update({"X-CSRF-Token": csrf_tok})
+                      assert hc.post("/api/auth/bootstrap").status_code == 200
+                      login_res = hc.post("/api/auth/login", json={
+                          "identity": env["AUTH_ADMIN_EMAIL"],
+                          "password": env["AUTH_ADMIN_PASSWORD"],
+                          "remember": False,
+                      })
+                      assert login_res.status_code == 200
+
+                      ok = hc.post("/api/documents/analyze", files={"file": ("invoice.png", png_bytes, "image/png")})
+                      assert ok.status_code == 200
+                      sid = ok.json()["session_id"]
+                      assert hc.get(f"/api/documents/{sid}").status_code == 200
+                      assert hc.post("/api/auth/logout").status_code == 200
+                      assert hc.get(f"/api/documents/{sid}").status_code == 401
+              finally:
+                  srv.terminate()
+                  srv.wait(timeout=5)
+                  shutil.rmtree(ephemeral_auth_dir, ignore_errors=True)
+
+          summary = {
+              "scanned_1p": {"pages": r_1p["page_count"], "conf": r_1p["overall_confidence"], "doc_type": c_1p["document_type"], "text_preview": r_1p["full_text"][:160]},
+              "scanned_2p": {"pages": r_2p["page_count"], "conf": r_2p["overall_confidence"], "warnings": r_2p["warnings"]},
+              "png": {"conf": r_png["overall_confidence"], "text_preview": r_png["full_text"][:120]},
+              "jpg": {"conf": r_jpg["overall_confidence"], "text_preview": r_jpg["full_text"][:120]},
+              "rotated_png": {"conf": r_rot["overall_confidence"], "osd_orientation_corrected": osd_corrected, "text_preview": r_rot["full_text"][:120], "warnings": r_rot["warnings"]},
+              "exif_rotated_jpg": {"conf": r_exif["overall_confidence"], "text_preview": r_exif["full_text"][:120]},
+              "blank": {"conf": r_blank["overall_confidence"], "warnings": r_blank["warnings"]},
+              "leaked_ocr_tmp_files": leaked_ocr_tmp_files,
+              "live_http_auth_verified": True,
+              "excluded_test_files": [
+                  "test_admin_user_management_playwright.py",
+                  "test_login_visual_e2e.py",
+                  "test_release_playwright_e2e.py",
+                  "test_final_security_and_isolation.py",
+                  "test_mongo_persistence.py",
+                  "test_production_security_hardening.py",
+                  "test_session_store_safety.py",
+              ],
+          }
+          print(json.dumps(summary, indent=2))
+          EOF
+          docker run --rm -v /tmp/run_real_ocr_verify.py:/tmp/run_real_ocr_verify.py:ro -v "${{ github.workspace }}:/work_logs" phase4a-ocr-verify:temp sh -c "pip install --no-cache-dir -q httpx && python /tmp/run_real_ocr_verify.py" | tee phase4a_real_ocr_evidence.log
+
+      - name: Run 79-test backend regression suite inside container
+        run: |
+          set -o pipefail
+          docker run --rm -e AUTH_REQUIRED=false -e REQUIRE_MONGODB=false -v "${{ github.workspace }}/backend/tests:/app/tests" phase4a-ocr-verify:temp sh -c "pip install --no-cache-dir -q pytest httpx && python -m pytest -p no:cacheprovider /app/tests/test_phase4a_ocr_and_classification.py /app/tests/test_audit_defect_fixes.py /app/tests/test_phase3_visuals_and_analytics.py /app/tests/test_phase2_features.py /app/tests/test_phase1_defects.py /app/tests/test_authentication.py /app/tests/test_admin_user_management.py /app/tests/test_resend_integration.py /app/tests/test_financial_accuracy.py /app/tests/test_duplicate_detection.py /app/tests/test_deliverables.py /app/tests/test_classification_and_mapping_acceptance.py /app/tests/test_remapping_propagation.py /app/tests/test_security_and_edge_cases.py -v" | tee phase4a_pytest_evidence.log
+
+      - name: Upload verification logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase4a-real-ocr-verification-logs
+          if-no-files-found: warn
+          path: |
+            phase4a_real_ocr_evidence.log
+            phase4a_pytest_evidence.log
+            phase4a_uvicorn.log
+
+      - name: Unconditional runner & Docker cleanup
+        if: always()
+        run: |
+          rm -f /tmp/run_real_ocr_verify.py phase4a_real_ocr_evidence.log phase4a_pytest_evidence.log phase4a_uvicorn.log
+          docker rmi -f phase4a-ocr-verify:temp || true

@@ -12,8 +12,9 @@ Auto-detects the dataset type based on column names and content.
 
 from __future__ import annotations
 
-import re
 import logging
+import math
+import re
 from collections import defaultdict
 from typing import Any, Optional
 
@@ -29,8 +30,12 @@ log = logging.getLogger(__name__)
 
 _SALES_INDICATORS = {
     "revenue", "sales", "order", "orders", "product", "price", "quantity",
-    "total", "profit", "discount", "customer", "item", "sku", "unit_price",
+    "total", "profit", "discount", "customer", "item", "sku", "unit price",
     "amount", "cost", "margin", "invoice",
+}
+
+_SALES_EXCLUSIVE = {
+    "revenue", "sales", "order", "orders", "customer", "invoice", "profit", "discount",
 }
 
 _HR_INDICATORS = {
@@ -40,9 +45,14 @@ _HR_INDICATORS = {
 }
 
 _INVENTORY_INDICATORS = {
-    "stock", "inventory", "warehouse", "sku", "reorder", "quantity",
-    "unit_cost", "valuation", "supplier", "bin", "location", "movement",
-    "inbound", "outbound", "on_hand", "available",
+    "stock", "inventory", "warehouse", "sku", "reorder", "reorder level",
+    "reorder point", "quantity", "unit cost", "valuation", "supplier",
+    "bin", "location", "movement", "inbound", "outbound", "on hand",
+    "available", "safety stock", "min stock",
+}
+
+_INVENTORY_STRONG = {
+    "stock", "inventory", "warehouse", "reorder", "bin", "on hand", "safety stock", "min stock",
 }
 
 
@@ -59,11 +69,17 @@ def detect_dataset_type(df: pd.DataFrame) -> str:
     if len(cols_lower & financial_keywords) >= 2:
         return "financial"
 
+    # Strong inventory signals (reorder, stock, warehouse, bin, on hand) without sales-exclusive signals
+    inv_strong_hits = sum(1 for kw in _INVENTORY_STRONG if kw in col_text)
+    sales_exclusive_hits = sum(1 for kw in _SALES_EXCLUSIVE if kw in col_text)
+    if inv_strong_hits >= 1 and sales_exclusive_hits == 0:
+        return "inventory"
+
     # Score each type
     scores = {
         "sales": sum(1 for kw in _SALES_INDICATORS if kw in col_text),
         "hr": sum(1 for kw in _HR_INDICATORS if kw in col_text),
-        "inventory": sum(1 for kw in _INVENTORY_INDICATORS if kw in col_text),
+        "inventory": sum(1 for kw in _INVENTORY_INDICATORS if kw in col_text) + inv_strong_hits,
     }
 
     best = max(scores, key=scores.get)
@@ -162,7 +178,7 @@ def analyze_sales(df: pd.DataFrame) -> dict:
             "data": [{"name": str(k), "value": round(float(v), 2)} for k, v in reg_rev.items()],
         })
 
-    # Monthly trend
+    # Monthly trend + Cumulative Area trend
     if date_col and revenue_col:
         date_series = pd.to_datetime(df[date_col], errors="coerce")
         rev_series = pd.to_numeric(df[revenue_col], errors="coerce")
@@ -174,17 +190,119 @@ def analyze_sales(df: pd.DataFrame) -> dict:
                 "type": "line",
                 "data": [{"name": str(k.strftime("%b %Y")), "value": round(float(v), 2)} for k, v in monthly.items()],
             })
+            cum_val = 0.0
+            area_data = []
+            for k, v in monthly.items():
+                cum_val = round(cum_val + float(v), 2)
+                area_data.append({"name": str(k.strftime("%b %Y")), "value": cum_val})
+            result["charts"].append({
+                "title": "Cumulative Revenue Trend",
+                "type": "area",
+                "data": area_data,
+            })
 
-    # Top customers
+    # Waterfall: Revenue to Net Profit bridge
+    if revenue_col and result["kpis"].get("total_revenue") is not None and result["kpis"].get("total_profit") is not None:
+        tot_rev = result["kpis"]["total_revenue"]
+        tot_prof = result["kpis"]["total_profit"]
+        cost_deduction = round(tot_rev - tot_prof, 2)
+        result["charts"].append({
+            "title": "Revenue to Profit Waterfall",
+            "type": "waterfall",
+            "data": [
+                {"name": "Gross Revenue", "value": tot_rev, "step": "total"},
+                {"name": "Costs & Deductions", "value": -cost_deduction, "step": "delta"},
+                {"name": "Net Profit", "value": tot_prof, "step": "total"},
+            ],
+        })
+
+    # Scatter: Revenue vs Profit
+    if revenue_col and profit_col:
+        rev_s = pd.to_numeric(df[revenue_col], errors="coerce")
+        prof_s = pd.to_numeric(df[profit_col], errors="coerce")
+        scatter_pts = []
+        for idx, (rv, pf) in enumerate(zip(rev_s, prof_s)):
+            if pd.notna(rv) and pd.notna(pf):
+                lbl = str(df.iloc[idx][product_col]) if product_col else f"Order {idx + 1}"
+                scatter_pts.append({"x": round(float(rv), 2), "y": round(float(pf), 2), "name": lbl})
+        if scatter_pts:
+            result["charts"].append({
+                "title": "Revenue vs Profit (Scatter)",
+                "type": "scatter",
+                "xLabel": "Revenue",
+                "yLabel": "Profit",
+                "data": scatter_pts[:100],
+            })
+
+    # Heatmap: Category x Region Revenue
+    if category_col and region_col and revenue_col:
+        hm_df = df[[category_col, region_col]].copy()
+        hm_df["_rev"] = pd.to_numeric(df[revenue_col], errors="coerce").fillna(0)
+        piv = hm_df.groupby([category_col, region_col])["_rev"].sum()
+        if not piv.empty:
+            result["charts"].append({
+                "title": "Category × Region Revenue Heatmap",
+                "type": "heatmap",
+                "data": [
+                    {"x": str(reg), "y": str(cat), "value": round(float(val), 2)}
+                    for (cat, reg), val in piv.items()
+                ],
+            })
+
+    # Treemap: Category Revenue Share
+    if category_col and revenue_col:
+        cat_tm = df.groupby(category_col)[revenue_col].apply(
+            lambda x: pd.to_numeric(x, errors="coerce").sum()
+        ).sort_values(ascending=False)
+        if not cat_tm.empty:
+            result["charts"].append({
+                "title": "Category Revenue Treemap",
+                "type": "treemap",
+                "data": [{"name": str(k), "value": round(float(v), 2)} for k, v in cat_tm.items() if float(v) > 0],
+            })
+
+    # Histogram: Order Value Distribution
+    if revenue_col:
+        rev_hist = pd.to_numeric(df[revenue_col], errors="coerce").dropna()
+        if len(rev_hist) >= 2 and rev_hist.nunique() >= 2:
+            hist_data = _create_histogram_data(rev_hist, bins=min(8, max(3, int(rev_hist.nunique()))))
+            if hist_data:
+                result["charts"].append({
+                    "title": "Order Value Distribution",
+                    "type": "histogram",
+                    "data": hist_data,
+                })
+
+    # Top 10 & Bottom 10 Customers / Products
     if customer_col and revenue_col:
         cust_rev = df.groupby(customer_col)[revenue_col].apply(
             lambda x: pd.to_numeric(x, errors="coerce").sum()
-        ).sort_values(ascending=False).head(10)
+        )
+        top_cust = cust_rev.sort_values(ascending=False).head(10)
         result["tables"].append({
             "title": "Top Customers",
             "columns": ["Customer", "Revenue"],
-            "rows": [[str(k), round(float(v), 2)] for k, v in cust_rev.items()],
+            "rows": [[str(k), round(float(v), 2)] for k, v in top_cust.items()],
         })
+        if len(cust_rev) >= 2:
+            bot_cust = cust_rev.sort_values(ascending=True).head(10)
+            result["tables"].append({
+                "title": "Bottom 10 Customers by Revenue",
+                "columns": ["Customer", "Revenue"],
+                "rows": [[str(k), round(float(v), 2)] for k, v in bot_cust.items()],
+            })
+
+    if product_col and revenue_col:
+        prod_rev = df.groupby(product_col)[revenue_col].apply(
+            lambda x: pd.to_numeric(x, errors="coerce").sum()
+        )
+        if len(prod_rev) >= 2:
+            bot_prod = prod_rev.sort_values(ascending=True).head(10)
+            result["tables"].append({
+                "title": "Bottom 10 Products by Revenue",
+                "columns": ["Product", "Revenue"],
+                "rows": [[str(k), round(float(v), 2)] for k, v in bot_prod.items()],
+            })
 
     # ── Insights ──────────────────────────────────────────────────────────
     if result["kpis"].get("total_revenue"):
@@ -281,9 +399,65 @@ def analyze_hr(df: pd.DataFrame) -> dict:
             age_dist = pd.cut(ages, bins=bins, labels=labels).value_counts().sort_index()
             result["charts"].append({
                 "title": "Age Distribution",
-                "type": "bar",
+                "type": "histogram",
                 "data": [{"name": str(k), "value": int(v)} for k, v in age_dist.items() if v > 0],
             })
+
+    if dept_col and salary_col:
+        dept_pay = df.groupby(dept_col)[salary_col].apply(
+            lambda x: pd.to_numeric(x, errors="coerce").sum()
+        ).sort_values(ascending=False)
+        if not dept_pay.empty:
+            result["charts"].append({
+                "title": "Department Payroll Treemap",
+                "type": "treemap",
+                "data": [{"name": str(k), "value": round(float(v), 2)} for k, v in dept_pay.items() if float(v) > 0],
+            })
+
+    if age_col and salary_col:
+        age_s = pd.to_numeric(df[age_col], errors="coerce")
+        sal_s = pd.to_numeric(df[salary_col], errors="coerce")
+        pts = []
+        for idx, (ag, sl) in enumerate(zip(age_s, sal_s)):
+            if pd.notna(ag) and pd.notna(sl):
+                lbl = str(df.iloc[idx][emp_col]) if emp_col else f"Emp {idx + 1}"
+                pts.append({"x": round(float(ag), 1), "y": round(float(sl), 2), "name": lbl})
+        if pts:
+            result["charts"].append({
+                "title": "Age vs Salary (Scatter)",
+                "type": "scatter",
+                "xLabel": "Age",
+                "yLabel": "Salary",
+                "data": pts[:100],
+            })
+
+    if dept_col and gender_col:
+        piv = df.groupby([dept_col, gender_col]).size()
+        if not piv.empty:
+            result["charts"].append({
+                "title": "Department × Gender Headcount",
+                "type": "heatmap",
+                "data": [{"x": str(gen), "y": str(dep), "value": int(cnt)} for (dep, gen), cnt in piv.items()],
+            })
+
+    if emp_col and salary_col:
+        emp_df = df[[emp_col, salary_col]].copy()
+        emp_df["_sal"] = pd.to_numeric(emp_df[salary_col], errors="coerce")
+        emp_df = emp_df.dropna(subset=["_sal"])
+        if not emp_df.empty:
+            top_emp = emp_df.sort_values("_sal", ascending=False).head(10)
+            result["tables"].append({
+                "title": "Top 10 Highest-Paid Employees",
+                "columns": ["Employee", "Salary"],
+                "rows": [[str(r[emp_col]), round(float(r["_sal"]), 2)] for _, r in top_emp.iterrows()],
+            })
+            if len(emp_df) >= 2:
+                bot_emp = emp_df.sort_values("_sal", ascending=True).head(10)
+                result["tables"].append({
+                    "title": "Bottom 10 Lowest-Paid Employees",
+                    "columns": ["Employee", "Salary"],
+                    "rows": [[str(r[emp_col]), round(float(r["_sal"]), 2)] for _, r in bot_emp.iterrows()],
+                })
 
     # ── Insights ──────────────────────────────────────────────────────────
     result["insights"].append(
@@ -365,6 +539,57 @@ def analyze_inventory(df: pd.DataFrame) -> dict:
             "type": "pie",
             "data": [{"name": str(k), "value": round(float(v), 2)} for k, v in cat_val.items()],
         })
+        result["charts"].append({
+            "title": "Inventory Value Treemap",
+            "type": "treemap",
+            "data": [{"name": str(k), "value": round(float(v), 2)} for k, v in cat_val.items() if float(v) > 0],
+        })
+
+    if qty_col:
+        qty_hist = pd.to_numeric(df[qty_col], errors="coerce").dropna()
+        if len(qty_hist) >= 2 and qty_hist.nunique() >= 2:
+            hist_data = _create_histogram_data(qty_hist, bins=min(8, max(3, int(qty_hist.nunique()))))
+            if hist_data:
+                result["charts"].append({
+                    "title": "Stock Quantity Distribution",
+                    "type": "histogram",
+                    "data": hist_data,
+                })
+
+    if qty_col and price_col:
+        q_s = pd.to_numeric(df[qty_col], errors="coerce")
+        p_s = pd.to_numeric(df[price_col], errors="coerce")
+        pts = []
+        for idx, (qv, pv) in enumerate(zip(q_s, p_s)):
+            if pd.notna(qv) and pd.notna(pv):
+                lbl = str(df.iloc[idx][product_col]) if product_col else f"Item {idx + 1}"
+                pts.append({"x": round(float(qv), 2), "y": round(float(pv), 2), "name": lbl})
+        if pts:
+            result["charts"].append({
+                "title": "Stock Quantity vs Unit Cost (Scatter)",
+                "type": "scatter",
+                "xLabel": "Stock Quantity",
+                "yLabel": "Unit Cost",
+                "data": pts[:100],
+            })
+
+    if product_col and qty_col:
+        inv_tbl = df.copy()
+        inv_tbl["_qty"] = pd.to_numeric(inv_tbl[qty_col], errors="coerce").fillna(0)
+        if price_col:
+            inv_tbl["_val"] = inv_tbl["_qty"] * pd.to_numeric(inv_tbl[price_col], errors="coerce").fillna(0)
+            top_items = inv_tbl.sort_values("_val", ascending=False).head(10)
+            result["tables"].append({
+                "title": "Top 10 Highest-Value Stock Items",
+                "columns": ["Product", "Stock Units", "Inventory Value"],
+                "rows": [[str(r[product_col]), int(r["_qty"]), round(float(r["_val"]), 2)] for _, r in top_items.iterrows()],
+            })
+        bot_items = inv_tbl.sort_values("_qty", ascending=True).head(10)
+        result["tables"].append({
+            "title": "Bottom 10 Lowest-Stock Items",
+            "columns": ["Product", "Stock Units"],
+            "rows": [[str(r[product_col]), int(r["_qty"])] for _, r in bot_items.iterrows()],
+        })
 
     # ── Reorder alerts ────────────────────────────────────────────────────
     if reorder_col and qty_col:
@@ -372,14 +597,28 @@ def analyze_inventory(df: pd.DataFrame) -> dict:
         reorder_s = pd.to_numeric(df[reorder_col], errors="coerce")
         below_reorder = df[qty_s < reorder_s].copy()
         if not below_reorder.empty:
-            name_col = product_col or df.columns[0]
-            for _, row in below_reorder.head(20).iterrows():
-                result["alerts"].append({
-                    "product": str(row.get(name_col, "Unknown")),
+            sku_col = _find_col_fuzzy(cols, ["sku", "item_code", "product_code", "part_no"])
+            bin_col = _find_col_fuzzy(cols, ["bin", "shelf", "rack"])
+            for idx, (_, row) in enumerate(below_reorder.head(20).iterrows(), start=1):
+                if product_col and pd.notna(row.get(product_col)):
+                    prod_label = str(row.get(product_col))
+                elif sku_col and pd.notna(row.get(sku_col)):
+                    prod_label = str(row.get(sku_col))
+                elif bin_col and pd.notna(row.get(bin_col)):
+                    prod_label = f"Bin {row.get(bin_col)}"
+                else:
+                    prod_label = f"Item #{idx}"
+                alert = {
+                    "product": prod_label,
                     "current_stock": _safe_int(row.get(qty_col)),
                     "reorder_level": _safe_int(row.get(reorder_col)),
                     "severity": "critical" if _safe_int(row.get(qty_col)) == 0 else "warning",
-                })
+                }
+                if warehouse_col and pd.notna(row.get(warehouse_col)):
+                    alert["warehouse"] = str(row.get(warehouse_col))
+                if bin_col and pd.notna(row.get(bin_col)):
+                    alert["bin"] = str(row.get(bin_col))
+                result["alerts"].append(alert)
 
     # Zero stock items
     if qty_col:
@@ -437,11 +676,11 @@ def analyze_general(df: pd.DataFrame) -> dict:
                 "column": col,
                 "type": "numeric",
                 "count": int(numeric.count()),
-                "mean": round(float(numeric.mean()), 2),
-                "median": round(float(numeric.median()), 2),
-                "std": round(float(numeric.std()), 2),
-                "min": round(float(numeric.min()), 2),
-                "max": round(float(numeric.max()), 2),
+                "mean": _safe_num(numeric.mean()),
+                "median": _safe_num(numeric.median()),
+                "std": _safe_num(numeric.std(), 0.0),
+                "min": _safe_num(numeric.min()),
+                "max": _safe_num(numeric.max()),
             }
             result["column_analysis"].append(analysis)
         elif series.nunique() < min(20, len(series) * 0.5):
@@ -466,7 +705,7 @@ def analyze_general(df: pd.DataFrame) -> dict:
             # Distribution chart
             result["charts"].append({
                 "title": f"Distribution: {col}",
-                "type": "bar",
+                "type": "histogram",
                 "data": _create_histogram_data(numeric),
             })
 
@@ -559,6 +798,14 @@ def _format_number(n: float) -> str:
         return f"{n:,.0f}"
     else:
         return f"{n:,.2f}"
+
+
+def _safe_num(val, default: float = 0.0) -> float:
+    try:
+        f = float(val)
+        return round(f, 2) if math.isfinite(f) else default
+    except (TypeError, ValueError):
+        return default
 
 
 def _safe_int(val) -> int:
