@@ -5,6 +5,7 @@ Tests financial calculations, debit/credit parsing, reconciliation,
 category breakdowns, top counterparties, and the June 2023 benchmark statement.
 """
 
+import os
 from datetime import date, datetime, timezone
 from decimal import Decimal
 import pytest
@@ -194,6 +195,10 @@ class TestJune2023BenchmarkAccuracy:
         assert dataset["meta"]["period_key"] == "2023-06"
         assert len(dataset["audit_log"]) > 0
 
+    @pytest.mark.skipif(
+        not os.path.exists(os.path.join(os.path.dirname(__file__), "axis_june_2023_original.pdf")),
+        reason="Private local Axis benchmark PDF not present in CI",
+    )
     def test_original_axis_bank_pdf_extraction_and_deliverables(self):
         """Extract transactions directly from original Axis Bank PDF and verify metrics and deliverables."""
         import os
