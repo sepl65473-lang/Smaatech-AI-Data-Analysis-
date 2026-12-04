@@ -59,6 +59,13 @@ def check_database_health() -> dict[str, Any]:
     }
 
 
+log_guard_exc = None
+
+
+class VersionConflictError(Exception):
+    """Raised when an optimistic compare-and-swap version check fails."""
+
+
 class FileSessionStore:
     """Persist sessions with atomic replace and cross-process per-session locks."""
 
@@ -200,6 +207,39 @@ class FileSessionStore:
             self._store[session_id] = {"data": new_payload["data"], "expires_at": expires_at}
             return copy.deepcopy(new_payload["data"]), result
 
+    def update_versioned(
+        self,
+        session_id: str,
+        expected_version: int,
+        updater: Callable[[dict], Any],
+    ) -> tuple[dict, Any]:
+        """Atomically compare-and-swap on integer `data['version']` under per-session lock."""
+        with self._locked(session_id):
+            payload = self._read_disk(session_id)
+            entry = self._store.get(session_id)
+            if payload is not None:
+                if time.time() > float(payload.get("expires_at", 0)):
+                    raise KeyError(session_id)
+                data = payload.get("data")
+            elif entry is not None and time.time() <= entry["expires_at"]:
+                data = entry["data"]
+            else:
+                raise KeyError(session_id)
+
+            current_version = int((data or {}).get("version", 1))
+            if current_version != expected_version:
+                raise VersionConflictError(
+                    f"Version conflict on {session_id}: expected {expected_version}, found {current_version}"
+                )
+
+            result = updater(data)
+            data["version"] = current_version + 1
+            expires_at = time.time() + self._ttl_seconds
+            new_payload = self._serialize(session_id, data, expires_at)
+            self._atomic_write(session_id, new_payload)
+            self._store[session_id] = {"data": new_payload["data"], "expires_at": expires_at}
+            return copy.deepcopy(new_payload["data"]), result
+
     def get(self, session_id: str) -> Optional[Any]:
         with self._locked(session_id):
             payload = self._read_disk(session_id)
@@ -237,6 +277,38 @@ class FileSessionStore:
                     os.remove(candidate)
                 except FileNotFoundError:
                     pass
+
+    def delete_if(self, session_id: str, predicate: Callable[[dict], bool]) -> bool:
+        """Atomically delete a session under its lock only if `predicate(data)` returns True."""
+        with self._locked(session_id):
+            payload = self._read_disk(session_id)
+            entry = self._store.get(session_id)
+            if payload is not None:
+                if time.time() > float(payload.get("expires_at", 0)):
+                    data = None
+                else:
+                    data = payload.get("data")
+            elif entry is not None and time.time() <= entry["expires_at"]:
+                data = entry["data"]
+            else:
+                return False
+
+            if data is None or not predicate(data):
+                return False
+
+            self._store.pop(session_id, None)
+            path = self._file_path(session_id)
+            if os.path.exists(path):
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+            for candidate in glob.glob(path + ".*.tmp") + [path + ".tmp"]:
+                try:
+                    os.remove(candidate)
+                except FileNotFoundError:
+                    pass
+            return True
 
     def _evict_expired(self) -> None:
         now = time.time()

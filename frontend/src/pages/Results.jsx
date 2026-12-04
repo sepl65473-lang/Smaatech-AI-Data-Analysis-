@@ -399,6 +399,7 @@ export default function Results() {
   if (isDocument)
     return (
       <DocumentResults
+        sessionId={sessionId}
         result={result}
         onNew={() => navigate('/dashboard')}
       />

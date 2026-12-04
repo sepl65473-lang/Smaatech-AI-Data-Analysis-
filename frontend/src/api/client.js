@@ -220,4 +220,34 @@ export async function getDocumentAnalysis(sessionId) {
   return data
 }
 
+/** Phase 4B Document Intelligence: Manual field correction with CAS version */
+export async function correctDocumentFields(sessionId, expectedVersion, updates, reason = '') {
+  const { data } = await api.patch(`/documents/${sessionId}/fields`, {
+    expected_version: expectedVersion,
+    updates,
+    reason,
+  })
+  return data
+}
+
+/** Phase 4B Document Intelligence: Two-way Invoice vs PO matching */
+export async function matchDocuments(invoiceSessionId, poSessionId, tolerances = undefined) {
+  const payload = { invoice_session_id: invoiceSessionId, po_session_id: poSessionId }
+  if (tolerances) payload.tolerances = tolerances
+  const { data } = await api.post('/documents/match', payload)
+  return data
+}
+
+export function getDocumentExportUrl(sessionId, format = 'json') {
+  return `${apiUrl(`/documents/${sessionId}/export`)}?format=${format}`
+}
+
+export function getMatchExportUrl(matchId, format = 'json') {
+  return `${apiUrl(`/documents/matches/${matchId}/export`)}?format=${format}`
+}
+
+export function getOriginalDocumentUrl(sessionId) {
+  return apiUrl(`/documents/${sessionId}/original`)
+}
+
 export default api

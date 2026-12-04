@@ -1,6 +1,11 @@
 import React, { useState } from 'react'
+import { getDocumentExportUrl, getOriginalDocumentUrl } from '../api/client'
+import InvoiceResultsPanel from './InvoiceResultsPanel'
+import PurchaseOrderPanel from './PurchaseOrderPanel'
+import TwoWayMatchPanel from './TwoWayMatchPanel'
 
-export default function DocumentResults({ result, onNew }) {
+export default function DocumentResults({ sessionId, result: initialResult, onNew }) {
+  const [result, setResult] = useState(initialResult)
   const pages = Array.isArray(result?.pages) ? result.pages : []
   const [activePage, setActivePage] = useState(0)
   const currentPage = pages[activePage] || null
@@ -12,6 +17,8 @@ export default function DocumentResults({ result, onNew }) {
 
   const docConfidencePct = Math.round((Number(classification?.confidence) || 0) * 100)
   const ocrConfidencePct = Number(result?.ocr_confidence ?? 0).toFixed(1)
+  const docType = result?.document_type || 'unknown'
+  const sid = sessionId || result?.session_id || ''
 
   return (
     <div className="min-h-screen bg-gray-50 overflow-x-hidden">
@@ -19,15 +26,48 @@ export default function DocumentResults({ result, onNew }) {
         <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0 flex-1">
             <h1 className="text-base sm:text-xl font-bold text-gray-900 truncate">
-              📄 Document Intelligence (OCR & Classification)
+              📄 Document Intelligence ({result?.display_label || 'OCR & Classification'})
             </h1>
             {result?.filename && (
               <p className="text-xs sm:text-sm text-gray-500 truncate mt-0.5">
-                {result.filename} · {result.display_label || 'Unknown'}
+                {result.filename} · {result.display_label || 'Unknown'} · Session{' '}
+                <span className="font-mono">{sid}</span>
               </p>
             )}
           </div>
           <div className="flex flex-wrap items-center gap-2 max-w-full">
+            {sid && (
+              <>
+                <a
+                  href={getDocumentExportUrl(sid, 'xlsx')}
+                  className="text-xs sm:text-sm px-3 py-1.5 bg-blue-600 text-white rounded-xl hover:bg-blue-700 font-medium whitespace-nowrap"
+                >
+                  Download Excel (.xlsx)
+                </a>
+                <a
+                  href={getDocumentExportUrl(sid, 'pdf')}
+                  className="text-xs sm:text-sm px-3 py-1.5 bg-emerald-600 text-white rounded-xl hover:bg-emerald-700 font-medium whitespace-nowrap"
+                >
+                  Download PDF
+                </a>
+                <a
+                  href={getDocumentExportUrl(sid, 'json')}
+                  className="text-xs sm:text-sm px-3 py-1.5 border border-gray-300 rounded-xl text-gray-700 hover:bg-gray-50 font-medium whitespace-nowrap"
+                >
+                  Download JSON
+                </a>
+                {result?.has_original_file && (
+                  <a
+                    href={getOriginalDocumentUrl(sid)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-xs sm:text-sm px-3 py-1.5 border border-gray-300 rounded-xl text-gray-700 hover:bg-gray-50 font-medium whitespace-nowrap"
+                  >
+                    View Original
+                  </a>
+                )}
+              </>
+            )}
             <button
               onClick={onNew}
               className="text-xs sm:text-sm px-3 sm:px-4 py-1.5 sm:py-2 border border-gray-300 rounded-xl text-gray-700 hover:bg-gray-50 transition-colors font-medium whitespace-nowrap"
@@ -39,7 +79,7 @@ export default function DocumentResults({ result, onNew }) {
       </header>
 
       <main className="max-w-6xl mx-auto px-4 sm:px-6 py-8 space-y-6">
-        {/* Summary KPI Cards */}
+        {/* Phase 4A Summary KPI Cards */}
         <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="bg-white rounded-2xl border border-gray-200 p-5 shadow-sm">
             <p className="text-xs font-medium uppercase tracking-wide text-gray-500">
@@ -89,6 +129,17 @@ export default function DocumentResults({ result, onNew }) {
             </p>
           </div>
         </section>
+
+        {/* Phase 4B Invoice / PO Structured Panels + Two-Way Matching */}
+        {docType === 'invoice' && (
+          <InvoiceResultsPanel sessionId={sid} result={result} onUpdated={setResult} />
+        )}
+        {docType === 'purchase_order' && (
+          <PurchaseOrderPanel sessionId={sid} result={result} onUpdated={setResult} />
+        )}
+        {(docType === 'invoice' || docType === 'purchase_order') && sid && (
+          <TwoWayMatchPanel sessionId={sid} docType={docType} />
+        )}
 
         {/* Warnings Banner */}
         {warnings.length > 0 && (
