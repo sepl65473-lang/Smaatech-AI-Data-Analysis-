@@ -4,15 +4,6 @@
 
 ### AI-Powered Personal Finance Assistant for Indian Professionals
 
-Upload your bank statement. Understand where your money is going — in seconds.
-
-[![Python](https://img.shields.io/badge/Python-3.11-blue?logo=python&logoColor=white)](https://python.org)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.111-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
-[![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev)
-[![Groq](https://img.shields.io/badge/Groq-LLaMA_3.3_70B-orange?logo=groq&logoColor=white)](https://console.groq.com)
-[![Docker](https://img.shields.io/badge/Docker-ready-2496ED?logo=docker&logoColor=white)](https://docker.com)
-
-
 </div>
 
 ---
