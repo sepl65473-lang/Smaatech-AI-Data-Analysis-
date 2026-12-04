@@ -65,7 +65,7 @@ function KpiCard({ title, value, sub, accent, icon, tooltip, badge, onClick, onE
         <span className={`text-2xl font-black tracking-tight ${accent}`}>{value}</span>
       </div>
 
-      <div className="flex items-center justify-between text-xs text-gray-400 dark:text-gray-500 font-medium">
+      <div className="flex items-center justify-between gap-2 text-xs text-gray-400 dark:text-gray-500 font-medium">
         <span>{sub || ''}</span>
         {onExplain && (
           <button
@@ -74,7 +74,7 @@ function KpiCard({ title, value, sub, accent, icon, tooltip, badge, onClick, onE
               e.stopPropagation()
               onExplain()
             }}
-            className="text-[10px] text-emerald-600 dark:text-emerald-400 hover:underline font-bold"
+            className="text-[10px] text-emerald-600 dark:text-emerald-400 hover:underline font-bold whitespace-nowrap shrink-0"
           >
             Guide →
           </button>

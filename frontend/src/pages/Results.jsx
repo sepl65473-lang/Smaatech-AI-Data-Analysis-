@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react'
 import { useSearchParams, useNavigate } from 'react-router-dom'
-import { getResults, getAnalysis, getErrorMessage } from '../api/client'
+import { getResults, getAnalysis, getDocumentAnalysis, getErrorMessage } from '../api/client'
 
 import DeliverablesHub from '../components/DeliverablesHub'
 import ActiveFilterBar from '../components/ActiveFilterBar'
@@ -15,6 +15,7 @@ import RecurringList from '../components/RecurringList'
 import TransactionExplorer from '../components/TransactionExplorer'
 import ReconciliationAudit from '../components/ReconciliationAudit'
 import DatasetResults from '../components/DatasetResults'
+import DocumentResults from '../components/DocumentResults'
 import DashboardHeader from '../components/DashboardHeader'
 import StickySectionNav from '../components/StickySectionNav'
 import MetricExplanationModal from '../components/MetricExplanationModal'
@@ -82,7 +83,9 @@ export default function Results() {
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
   const sessionId = searchParams.get('sid') ?? ''
-  const isDataset = searchParams.get('mode') === 'dataset'
+  const mode = searchParams.get('mode') ?? ''
+  const isDataset = mode === 'dataset'
+  const isDocument = mode === 'document'
   const dashboardRef = useRef(null)
   const explorerRef = useRef(null)
 
@@ -115,11 +118,16 @@ export default function Results() {
     }
     setLoading(true)
     setError(null)
-    ;(isDataset ? getAnalysis(sessionId) : getResults(sessionId))
+    const loader = isDocument
+      ? getDocumentAnalysis(sessionId)
+      : isDataset
+        ? getAnalysis(sessionId)
+        : getResults(sessionId)
+    loader
       .then(setResult)
       .catch((err) => setError(getErrorMessage(err)))
       .finally(() => setLoading(false))
-  }, [sessionId, isDataset, navigate])
+  }, [sessionId, isDataset, isDocument, navigate])
 
   useEffect(() => {
     fetchResults()
@@ -378,7 +386,7 @@ export default function Results() {
     })
   }
 
-  if (loading) return <Skeleton />
+  if (loading && !result) return <Skeleton />
   if (error || !result)
     return (
       <ErrorView
@@ -388,8 +396,24 @@ export default function Results() {
       />
     )
 
+  if (isDocument)
+    return (
+      <DocumentResults
+        sessionId={sessionId}
+        result={result}
+        onNew={() => navigate('/dashboard')}
+      />
+    )
+
   if (isDataset)
-    return <DatasetResults result={result} sessionId={sessionId} onNew={() => navigate('/dashboard')} />
+    return (
+      <DatasetResults
+        result={result}
+        sessionId={sessionId}
+        onNew={() => navigate('/dashboard')}
+        onRefresh={fetchResults}
+      />
+    )
 
   const { metrics, insights, recurring_summary, transactions } = result
   const [startDate, endDate] = metrics.date_range

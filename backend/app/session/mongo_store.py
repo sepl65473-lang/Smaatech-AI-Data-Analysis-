@@ -189,6 +189,50 @@ class MongoSessionStore:
 
         raise RuntimeError(f"Concurrent update contention on {session_id} exceeded {max_retries} attempts.")
 
+    def update_versioned(
+        self,
+        session_id: str,
+        expected_version: int,
+        updater: Callable[[dict], Any],
+    ) -> tuple[dict, Any]:
+        """Atomic integer-version compare-and-swap using MongoDB filter `{"_id": id, "data.version": expected_version}`."""
+        from app.session.store import VersionConflictError
+
+        col = self._get_collection()
+        doc = col.find_one({"_id": session_id})
+        if doc is None:
+            raise KeyError(session_id)
+        if self._is_expired(doc):
+            col.delete_one({"_id": session_id})
+            raise KeyError(session_id)
+
+        data = copy.deepcopy(doc.get("data") or {})
+        current_version = int(data.get("version", 1))
+        if current_version != expected_version:
+            raise VersionConflictError(
+                f"Version conflict on {session_id}: expected {expected_version}, found {current_version}"
+            )
+
+        result = updater(data)
+        data["version"] = current_version + 1
+        serialized = self._serialize(data)
+        now_dt = datetime.now(timezone.utc)
+        expires_at = self._make_expiry()
+
+        update_res = col.update_one(
+            {"_id": session_id, "data.version": expected_version},
+            {"$set": {
+                "data": serialized,
+                "expires_at": expires_at,
+                "updated_at": now_dt,
+            }},
+        )
+        if update_res.matched_count == 0:
+            raise VersionConflictError(
+                f"Concurrent version conflict on {session_id} for expected_version={expected_version}"
+            )
+        return copy.deepcopy(data), result
+
     def get(self, session_id: str) -> Optional[Any]:
         col = self._get_collection()
         doc = col.find_one({"_id": session_id})
@@ -212,6 +256,24 @@ class MongoSessionStore:
     def delete(self, session_id: str) -> None:
         col = self._get_collection()
         col.delete_one({"_id": session_id})
+
+    def delete_if(self, session_id: str, predicate: Callable[[dict], bool]) -> bool:
+        """Atomically delete a document only if `predicate(data)` is True and `data` has not changed."""
+        col = self._get_collection()
+        doc = col.find_one({"_id": session_id})
+        if doc is None:
+            return False
+        if self._is_expired(doc):
+            col.delete_one({"_id": session_id})
+            return False
+        data = doc.get("data")
+        if data is None or not predicate(copy.deepcopy(data)):
+            return False
+        query: dict[str, Any] = {"_id": session_id, "data": data}
+        if doc.get("updated_at") is not None:
+            query["updated_at"] = doc["updated_at"]
+        res = col.delete_one(query)
+        return res.deleted_count > 0
 
     def prune_expired(self) -> int:
         """MongoDB Atlas TTL index handles expiration automatically, but this ensures explicit cleanup."""

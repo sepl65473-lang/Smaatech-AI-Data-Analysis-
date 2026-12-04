@@ -183,9 +183,71 @@ export async function cleanData(analysisId, operations, apply = false) {
   return data
 }
 
+/** Universal Analysis: Undo last applied cleaning */
+export async function undoCleaning(analysisId) {
+  const { data } = await api.post(`/analysis/${analysisId}/undo`)
+  return data
+}
+
+/** Universal Analysis: Get workbook sheets */
+export async function getAnalysisSheets(analysisId) {
+  const { data } = await api.get(`/analysis/${analysisId}/sheets`)
+  return data
+}
+
+/** Universal Analysis: Switch active worksheet */
+export async function selectAnalysisSheet(analysisId, sheetName) {
+  const { data } = await api.post(`/analysis/${analysisId}/select-sheet`, { sheet_name: sheetName })
+  return data
+}
+
 /** Universal Analysis: Download cleaned dataset */
 export function getDownloadCleanedUrl(analysisId, format = 'csv') {
   return `${apiUrl(`/analysis/${analysisId}/download`)}?format=${format}`
+}
+
+/** Phase 4A Document Intelligence: Upload PDF or image for OCR & classification */
+export async function analyzeDocument(file) {
+  const formData = new FormData()
+  formData.append('file', file)
+  const { data } = await api.post('/documents/analyze', formData)
+  return data
+}
+
+/** Phase 4A Document Intelligence: Retrieve document analysis session */
+export async function getDocumentAnalysis(sessionId) {
+  const { data } = await api.get(`/documents/${sessionId}`)
+  return data
+}
+
+/** Phase 4B Document Intelligence: Manual field correction with CAS version */
+export async function correctDocumentFields(sessionId, expectedVersion, updates, reason = '') {
+  const { data } = await api.patch(`/documents/${sessionId}/fields`, {
+    expected_version: expectedVersion,
+    updates,
+    reason,
+  })
+  return data
+}
+
+/** Phase 4B Document Intelligence: Two-way Invoice vs PO matching */
+export async function matchDocuments(invoiceSessionId, poSessionId, tolerances = undefined) {
+  const payload = { invoice_session_id: invoiceSessionId, po_session_id: poSessionId }
+  if (tolerances) payload.tolerances = tolerances
+  const { data } = await api.post('/documents/match', payload)
+  return data
+}
+
+export function getDocumentExportUrl(sessionId, format = 'json') {
+  return `${apiUrl(`/documents/${sessionId}/export`)}?format=${format}`
+}
+
+export function getMatchExportUrl(matchId, format = 'json') {
+  return `${apiUrl(`/documents/matches/${matchId}/export`)}?format=${format}`
+}
+
+export function getOriginalDocumentUrl(sessionId) {
+  return apiUrl(`/documents/${sessionId}/original`)
 }
 
 export default api

@@ -38,19 +38,13 @@ def test_invalid_session_access():
 
 @patch("app.services.insight_generator.generate_insights", return_value=(["Insight 1", "Insight 2", "Insight 3", "Insight 4", "Insight 5"], "rules"))
 def test_deliverables_no_secret_leakage(mock_insights):
-    # Upload original statement to create valid session
-    pdf_candidates = [
-        "tests/axis_june_2023_original.pdf",
-        "backend/tests/axis_june_2023_original.pdf",
-        "axis_june_2023_original.pdf",
-    ]
-    pdf_path = next((p for p in pdf_candidates if os.path.exists(p)), None)
-    assert pdf_path is not None, "Original Axis Bank June 2023 PDF statement must exist"
+    # Upload sanitized synthetic statement to create valid session
+    from synthetic_statement_fixture import build_synthetic_statement_pdf
 
-    with open(pdf_path, "rb") as f:
-        res = client.post("/api/upload", files={"file": ("axis_june_2023_original.pdf", f, "application/pdf")})
-        assert res.status_code == 200, f"Upload failed: {res.text}"
-        sid = res.json()["session_id"]
+    pdf_bytes = build_synthetic_statement_pdf()
+    res = client.post("/api/upload", files={"file": ("synthetic_statement.pdf", io.BytesIO(pdf_bytes), "application/pdf")})
+    assert res.status_code == 200, f"Upload failed: {res.text}"
+    sid = res.json()["session_id"]
 
     for fmt in ["pdf", "xlsx", "html", "zip", "csv"]:
         res = client.get(f"/api/export/{sid}?format={fmt}")

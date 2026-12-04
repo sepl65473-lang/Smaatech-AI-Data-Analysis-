@@ -14,8 +14,9 @@ Preserves the original dataset and supports preview before cleaning.
 
 from __future__ import annotations
 
-import re
 import logging
+import math
+import re
 from datetime import datetime
 from typing import Any, Optional
 
@@ -122,11 +123,11 @@ def analyze_data_quality(df: pd.DataFrame) -> dict:
             numeric_series = pd.to_numeric(series, errors="coerce").dropna()
             if not numeric_series.empty:
                 stat.update({
-                    "mean": round(float(numeric_series.mean()), 2),
-                    "median": round(float(numeric_series.median()), 2),
-                    "std": round(float(numeric_series.std()), 2),
-                    "min": round(float(numeric_series.min()), 2),
-                    "max": round(float(numeric_series.max()), 2),
+                    "mean": _safe_num(numeric_series.mean()),
+                    "median": _safe_num(numeric_series.median()),
+                    "std": _safe_num(numeric_series.std(), 0.0),
+                    "min": _safe_num(numeric_series.min()),
+                    "max": _safe_num(numeric_series.max()),
                 })
 
         # Check for mixed types
@@ -360,6 +361,15 @@ def apply_cleaning(df: pd.DataFrame, operations: list[dict]) -> pd.DataFrame:
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+def _safe_num(val, default: float = 0.0) -> float:
+    """Convert numeric scalar to a finite JSON-safe float rounded to 2 decimals."""
+    try:
+        f = float(val)
+        return round(f, 2) if math.isfinite(f) else default
+    except (TypeError, ValueError):
+        return default
+
 
 def _infer_column_type(series: pd.Series) -> str:
     """Infer the predominant data type of a series."""

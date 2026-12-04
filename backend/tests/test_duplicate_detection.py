@@ -7,7 +7,9 @@ Explicitly verifies three-tier duplicate detection:
 3. Informational Same-Day Same-Amount Batch Payment detection.
 """
 
+import os
 from datetime import date
+import pytest
 from app.models.transaction import Transaction
 from app.services.metrics import compute_metrics
 
@@ -110,6 +112,10 @@ def test_three_tier_duplicate_detection():
     assert intel["same_day_matches_count"] == 3
 
 
+@pytest.mark.skipif(
+    not os.path.exists(os.path.join(os.path.dirname(__file__), "axis_june_2023_original.pdf")),
+    reason="Private local Axis benchmark PDF not present in CI",
+)
 def test_canonical_axis_statement_duplicate_detection():
     import os
     from app.services.ingestion import extract_transactions
