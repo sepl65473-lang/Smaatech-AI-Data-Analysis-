@@ -19,7 +19,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
-SCREENSHOTS = ROOT / "DOCS" / "screenshots"
+SCREENSHOTS = Path(os.environ.get("E2E_SCREENSHOTS_DIR", ROOT / "DOCS" / "screenshots"))
 FRONTEND_PORT = 5174
 BACKEND_PORT = 8000
 FRONTEND_URL = f"http://127.0.0.1:{FRONTEND_PORT}"
@@ -157,15 +157,15 @@ def run_e2e_verification():
             page = context.new_page()
 
             page.goto(f"{FRONTEND_URL}/login", wait_until="networkidle")
-            page.locator("h2:has-text('Welcome Back')").wait_for(timeout=15000)
+            page.get_by_role("heading", name="Welcome Back").wait_for(timeout=15000)
 
-            # Verify verified source financial benchmark figures are rendered
+            # Verify illustrative financial showcase figures and security claims are rendered
             page_text = page.locator("body").inner_text()
-            assert "45,48,780" in page_text, "Benchmark Total Inflow ₹45,48,780 must be present"
-            assert "46,26,410" in page_text, "Benchmark Total Outflow ₹46,26,410 must be present"
-            assert "162 Transactions" in page_text, "162 Transactions count must be present"
-            assert "Zero-Delta" in page_text, "Zero-Delta proof badge must be present"
-            assert "CSRF & Session Protected" in page_text, "Session security badge must be present"
+            assert "45,48,780" in page_text, "Showcase Total Income ₹45,48,780 must be present"
+            assert "38,26,410" in page_text, "Showcase Total Spend ₹38,26,410 must be present"
+            assert "Illustrative Sample Preview" in page_text, "Illustrative sample label must be present"
+            assert "Zero-Delta" in page_text, "Zero-Delta badge must be present"
+            assert "Encrypted Session & CSRF Protection" in page_text, "Session security badge must be present"
 
             # Desktop 1920x1080
             page.screenshot(path=str(SCREENSHOTS / "01_login_desktop_1920.png"), full_page=True)
@@ -204,9 +204,9 @@ def run_e2e_verification():
 
             page.fill("#login-identity", admin_email)
             page.fill("#login-password", admin_password)
-            page.click(".login-submit")
+            page.get_by_role("button", name="Sign In", exact=True).click()
 
-            page.wait_for_url(f"{FRONTEND_URL}/", timeout=15000)
+            page.wait_for_url(f"{FRONTEND_URL}/dashboard", timeout=15000)
             page.locator("text=AI Data Analysis").first.wait_for(timeout=10000)
             page.screenshot(path=str(SCREENSHOTS / "05_admin_dashboard_home.png"), full_page=True)
             print("    -> Saved 05_admin_dashboard_home.png")
@@ -313,9 +313,9 @@ def run_e2e_verification():
 
             user_page.fill("#login-identity", test_user_email)
             user_page.fill("#login-password", test_user_pass)
-            user_page.click(".login-submit")
+            user_page.get_by_role("button", name="Sign In", exact=True).click()
 
-            user_page.wait_for_url(f"{FRONTEND_URL}/", timeout=15000)
+            user_page.wait_for_url(f"{FRONTEND_URL}/dashboard", timeout=15000)
             user_page.screenshot(path=str(SCREENSHOTS / "12_standard_user_dashboard.png"), full_page=True)
             print("    -> Saved 12_standard_user_dashboard.png")
 
@@ -399,11 +399,11 @@ def run_e2e_verification():
             user_page.goto(f"{FRONTEND_URL}/login", wait_until="networkidle")
             user_page.fill("#login-identity", test_user_email)
             user_page.fill("#login-password", test_user_pass)
-            user_page.click(".login-submit")
+            user_page.get_by_role("button", name="Sign In", exact=True).click()
 
             # Verify error message shows suspension notice
-            user_page.locator(".login-error").wait_for(timeout=5000)
-            error_text = user_page.locator(".login-error").inner_text()
+            user_page.get_by_role("alert").wait_for(timeout=5000)
+            error_text = user_page.get_by_role("alert").inner_text()
             assert "suspended" in error_text.lower() or "deactivated" in error_text.lower(), \
                 f"Expected suspension error message, got: {error_text}"
             user_page.screenshot(path=str(SCREENSHOTS / "14_suspended_login_rejected.png"))

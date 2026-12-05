@@ -20,14 +20,14 @@ def test_login_viewports_errors_forgot_password_and_real_login(ensure_e2e_server
         runtime_errors = []
         page.on("pageerror", lambda error: runtime_errors.append(str(error)))
         try:
-            page.goto(FRONTEND, wait_until="domcontentloaded")
+            page.goto(f"{FRONTEND}/login", wait_until="domcontentloaded")
             page.get_by_role("heading", name="Welcome Back").wait_for(timeout=30_000)
             assert page.get_by_role("alert").count() == 0
-            preview = page.get_by_label("Financial analytics benchmark preview")
+            preview = page.get_by_label("Financial analytics dashboard preview")
             assert preview.is_visible()
-            assert preview.locator("svg.board-chart-svg").evaluate("""svg => {
+            assert preview.locator("svg.recharts-surface").first.evaluate("""svg => {
               const box = svg.getBoundingClientRect();
-              return box.width > 0 && box.height > 0 && svg.querySelectorAll('path, circle, line').length >= 4;
+              return box.width > 0 && box.height > 0 && svg.querySelectorAll('path, circle, line, rect').length >= 4;
             }""")
 
             viewports = [(1920, 1080), (1680, 1050), (1366, 768), (1024, 768), (390, 844), (1672, 862)]
@@ -51,25 +51,25 @@ def test_login_viewports_errors_forgot_password_and_real_login(ensure_e2e_server
             }""")
             assert bootstrap_status in (200, 409)
 
-            page.get_by_label("User Name / Email").fill(os.environ["AUTH_ADMIN_EMAIL"])
+            page.get_by_label("Email Address or Username").fill(os.environ["AUTH_ADMIN_EMAIL"])
             page.get_by_label("Password", exact=True).fill("Wrong-Visual-Test!2026")
-            page.get_by_role("button", name="Login", exact=True).click()
+            page.get_by_role("button", name="Sign In", exact=True).click()
             error = page.get_by_role("alert")
             error.wait_for(timeout=10_000)
             assert "Invalid email or password" in error.inner_text()
 
             page.get_by_role("button", name="Forgot Password?").click()
-            page.get_by_role("heading", name="Reset Password").wait_for()
-            page.get_by_label("Registered Email").fill(os.environ["AUTH_ADMIN_EMAIL"])
-            page.get_by_role("button", name="Send recovery code").click()
+            page.get_by_role("heading", name="Recover Password").wait_for()
+            page.get_by_label("Registered Email Address").fill(os.environ["AUTH_ADMIN_EMAIL"])
+            page.get_by_role("button", name="Send Verification Code").click()
             recovery_error = page.get_by_role("alert")
             recovery_error.wait_for(timeout=10_000)
             assert "temporarily unavailable" in recovery_error.inner_text().lower()
-            page.get_by_role("button", name="Back to sign in").click()
+            page.get_by_role("button", name="← Back to Sign In").click()
 
-            page.get_by_label("User Name / Email").fill(os.environ["AUTH_ADMIN_EMAIL"])
+            page.get_by_label("Email Address or Username").fill(os.environ["AUTH_ADMIN_EMAIL"])
             page.get_by_label("Password", exact=True).fill(os.environ["AUTH_ADMIN_PASSWORD"])
-            page.get_by_role("button", name="Login", exact=True).click()
+            page.get_by_role("button", name="Sign In", exact=True).click()
             page.get_by_text("Drag & drop your bank statement here", exact=False).wait_for(timeout=30_000)
             assert not runtime_errors, runtime_errors
         finally:
