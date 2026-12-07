@@ -213,16 +213,7 @@ export default function Login() {
       {/* Left Column: White Login Panel */}
       <div className="bg-white flex flex-col justify-between min-h-screen px-6 sm:px-10 lg:px-14 py-6">
         {/* Top Bar */}
-        <header className="w-full max-w-[440px] mx-auto flex items-center justify-between">
-          <Link
-            to="/"
-            className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-slate-600 hover:text-indigo-700 transition-colors group"
-            title="Return to Main Website"
-          >
-            <Icon name="arrowLeft" size={16} className="group-hover:-translate-x-0.5 transition-transform" />
-            <span>Back to Website</span>
-          </Link>
-
+        <header className="w-full max-w-[440px] mx-auto flex items-center justify-end">
           <div className="inline-flex items-center gap-2 rounded-full bg-slate-50 border border-slate-200 px-3 py-1">
             <span className="w-2 h-2 rounded-full bg-emerald-500" />
             <span className="text-[11px] font-semibold text-slate-600">Secure 256-Bit TLS</span>
