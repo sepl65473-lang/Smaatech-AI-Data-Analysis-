@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import api, { getErrorMessage, ensureCsrf } from '../api/client'
 import LoginShowcase from '../components/LoginShowcase'
 import './Login.css'
@@ -225,12 +225,11 @@ export default function Login() {
           <div className="login-card">
             {/* Brand Header */}
             <div className="mb-7">
-              <Link
-                to="/"
-                className="inline-flex items-center gap-3 mb-5 group focus:outline-none"
+              <div
+                className="inline-flex items-center gap-3 mb-5"
                 title="Smaatech Engineering Pvt. Ltd."
               >
-                <div className="w-11 h-11 rounded-xl bg-slate-50 border border-slate-200 p-1.5 shadow-xs group-hover:border-indigo-300 transition-colors flex items-center justify-center">
+                <div className="w-11 h-11 rounded-xl bg-slate-50 border border-slate-200 p-1.5 shadow-xs flex items-center justify-center">
                   <img
                     src="/sepl_logo.png"
                     alt="SEPL Logo"
@@ -249,7 +248,7 @@ export default function Login() {
                     AI Data Analysis Platform
                   </div>
                 </div>
-              </Link>
+              </div>
 
               <h1 className="text-2xl sm:text-[28px] font-bold text-slate-900 tracking-tight">
                 {recoveryStep === 0 && 'Welcome Back'}

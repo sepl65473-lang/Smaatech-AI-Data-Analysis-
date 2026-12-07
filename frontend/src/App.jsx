@@ -3,7 +3,6 @@ import { useEffect, useState, lazy, Suspense } from 'react'
 import api from './api/client'
 import { AuthContext } from './context/AuthContext'
 
-const Landing = lazy(() => import('./pages/Landing'))
 const Home = lazy(() => import('./pages/Home'))
 const Results = lazy(() => import('./pages/Results'))
 const Login = lazy(() => import('./pages/Login'))
@@ -32,13 +31,13 @@ function RoutedApp() {
       {showPasswordDialog && <PasswordDialog onClose={() => setShowPasswordDialog(false)} />}
       <Suspense fallback={<div className="min-h-screen grid place-items-center text-slate-500 text-sm">Loading workspace…</div>}>
         <Routes>
-          <Route path="/" element={<Landing />} />
+          <Route path="/" element={<Navigate to={auth === 'signed-in' ? '/dashboard' : '/login'} replace />} />
           <Route path="/login" element={auth === 'signed-in' ? <Navigate to="/dashboard" replace/> : <Login/>}/>
           <Route path="/activate" element={<Activate />} />
           <Route path="/dashboard" element={auth === 'signed-in' ? <Home/> : <Navigate to="/login" replace state={{ from: location }}/>} />
           <Route path="/results" element={auth === 'signed-in' ? <Results/> : <Navigate to="/login" replace state={{ from: location }}/>} />
           <Route path="/app" element={auth === 'signed-in' ? <Home/> : <Navigate to="/login" replace state={{ from: location }}/>} />
-          <Route path="*" element={<Navigate to="/" replace />} />
+          <Route path="*" element={<Navigate to={auth === 'signed-in' ? '/dashboard' : '/login'} replace />} />
         </Routes>
       </Suspense>
     </AuthContext.Provider>
