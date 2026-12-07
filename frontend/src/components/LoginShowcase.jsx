@@ -44,7 +44,7 @@ const PREVIEW_METRICS = {
 export default function LoginShowcase() {
   return (
     <aside
-      className="login-showcase-panel relative flex flex-col justify-between overflow-hidden px-8 py-10 xl:px-12 xl:py-12 text-white"
+      className="login-showcase-panel relative flex flex-col justify-between overflow-hidden px-8 py-6 xl:px-12 xl:py-9 text-white w-full lg:h-screen"
       aria-label="Smaatech AI Data Analysis Platform showcase"
     >
       {/* Subtle decorative radial glow */}
@@ -52,9 +52,9 @@ export default function LoginShowcase() {
       <div className="pointer-events-none absolute -bottom-24 -left-24 h-80 w-80 rounded-full bg-blue-500/20 blur-3xl" />
 
       {/* Top Branding & Headline */}
-      <div className="relative z-10 max-w-xl">
-        <div className="inline-flex items-center gap-3 mb-6">
-          <div className="w-10 h-10 rounded-xl bg-white/95 p-1.5 shadow-lg shadow-indigo-950/30 flex items-center justify-center shrink-0">
+      <div className="relative z-10 max-w-xl shrink-0">
+        <div className="inline-flex items-center gap-3 mb-3 xl:mb-5">
+          <div className="w-9 h-9 xl:w-10 xl:h-10 rounded-xl bg-white/95 p-1.5 shadow-lg shadow-indigo-950/30 flex items-center justify-center shrink-0">
             <img
               src="/sepl_logo.png"
               alt="Smaatech Engineering Pvt. Ltd. Logo"
@@ -66,28 +66,28 @@ export default function LoginShowcase() {
             />
           </div>
           <div>
-            <div className="text-sm font-bold tracking-wide text-white">
+            <div className="text-xs xl:text-sm font-bold tracking-wide text-white">
               SMAATECH ENGINEERING PVT. LTD.
             </div>
-            <div className="text-xs text-indigo-200/90 font-medium">
+            <div className="text-[11px] xl:text-xs text-indigo-200/90 font-medium">
               Smart Solutions. Better Tomorrow.
             </div>
           </div>
         </div>
 
-        <div className="inline-flex items-center gap-2 rounded-full bg-white/10 border border-white/15 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-indigo-100 mb-4">
+        <div className="inline-flex items-center gap-2 rounded-full bg-white/10 border border-white/15 px-3 py-1 text-[10px] xl:text-[11px] font-semibold uppercase tracking-wider text-indigo-100 mb-2.5 xl:mb-3">
           <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
           <span>Enterprise Financial Intelligence</span>
         </div>
 
-        <h2 className="text-3xl xl:text-4xl font-extrabold tracking-tight text-white leading-tight mb-3">
+        <h2 className="text-2xl xl:text-4xl font-extrabold tracking-tight text-white leading-tight mb-2">
           AI Data Analysis{' '}
           <span className="text-transparent bg-clip-text bg-gradient-to-r from-sky-300 to-indigo-200">
             Platform
           </span>
         </h2>
 
-        <p className="text-sm xl:text-[15px] text-indigo-100/85 leading-relaxed max-w-lg">
+        <p className="text-xs xl:text-[15px] text-indigo-100/85 leading-relaxed max-w-lg">
           Transform bank statements and multi-format financial datasets into reconciled audit
           deliverables, cash-flow trajectories, and AI-assisted executive insights.
         </p>
@@ -95,11 +95,11 @@ export default function LoginShowcase() {
 
       {/* Miniature Live Dashboard Preview */}
       <div
-        className="relative z-10 mt-8 rounded-2xl border border-white/20 bg-white/10 p-2.5 shadow-2xl shadow-indigo-950/50 backdrop-blur-sm"
+        className="relative z-10 mt-4 xl:mt-6 rounded-2xl border border-white/20 bg-white/10 p-2 xl:p-2.5 shadow-2xl shadow-indigo-950/50 backdrop-blur-sm shrink-0"
         aria-label="Financial analytics dashboard preview"
       >
         {/* Window Chrome */}
-        <div className="flex items-center justify-between px-3 py-2 mb-2 rounded-xl bg-slate-900/40 border border-white/10">
+        <div className="flex items-center justify-between px-3 py-1.5 xl:py-2 mb-2 rounded-xl bg-slate-900/40 border border-white/10">
           <div className="flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-full bg-rose-400/80" />
             <span className="w-2.5 h-2.5 rounded-full bg-amber-400/80" />
@@ -114,7 +114,7 @@ export default function LoginShowcase() {
         </div>
 
         {/* Actual Dashboard Components inside a non-interactive light preview surface */}
-        <div className="login-dashboard-preview pointer-events-none select-none rounded-xl bg-slate-50 text-slate-900 p-3.5 overflow-hidden">
+        <div className="login-dashboard-preview pointer-events-none select-none rounded-xl bg-slate-50 text-slate-900 p-3 overflow-hidden">
           <div className="login-preview-scale space-y-3">
             <SummaryCards metrics={PREVIEW_METRICS} />
             <CashFlowCharts metrics={PREVIEW_METRICS} />
@@ -123,7 +123,7 @@ export default function LoginShowcase() {
       </div>
 
       {/* Bottom Trust Strip */}
-      <div className="relative z-10 mt-6 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-indigo-200/85">
+      <div className="relative z-10 mt-4 xl:mt-5 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[11px] xl:text-xs text-indigo-200/85 shrink-0">
         <span className="flex items-center gap-1.5">
           <span className="w-1.5 h-1.5 rounded-full bg-sky-300" />
           Zero-Delta Reconciliation

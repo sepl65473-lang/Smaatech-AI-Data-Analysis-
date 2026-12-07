@@ -211,7 +211,7 @@ export default function Login() {
   return (
     <div className="login-page-root min-h-screen grid grid-cols-1 lg:grid-cols-2 selection:bg-indigo-600 selection:text-white">
       {/* Left Column: White Login Panel */}
-      <div className="bg-white flex flex-col justify-between min-h-screen px-6 sm:px-10 lg:px-14 py-6">
+      <div className="bg-white flex flex-col justify-between min-h-screen px-6 sm:px-10 lg:px-14 py-4 lg:py-5">
         {/* Top Bar */}
         <header className="w-full max-w-[440px] mx-auto flex items-center justify-end">
           <div className="inline-flex items-center gap-2 rounded-full bg-slate-50 border border-slate-200 px-3 py-1">
@@ -221,12 +221,12 @@ export default function Login() {
         </header>
 
         {/* Centered Form Area */}
-        <main className="w-full max-w-[420px] mx-auto my-auto py-8">
+        <main className="w-full max-w-[420px] mx-auto my-auto py-4 lg:py-6">
           <div className="login-card">
             {/* Brand Header */}
-            <div className="mb-7">
+            <div className="mb-5">
               <div
-                className="inline-flex items-center gap-3 mb-5"
+                className="inline-flex items-center gap-3 mb-4"
                 title="Smaatech Engineering Pvt. Ltd."
               >
                 <div className="w-11 h-11 rounded-xl bg-slate-50 border border-slate-200 p-1.5 shadow-xs flex items-center justify-center">

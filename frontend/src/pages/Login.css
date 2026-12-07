@@ -22,18 +22,20 @@
 
 /* Miniature dashboard preview container */
 .login-page-root .login-dashboard-preview {
-  max-height: 445px;
+  max-height: 325px;
 }
 
 .login-page-root .login-preview-scale {
-  zoom: 0.68;
+  zoom: 0.52;
 }
 
-@supports not (zoom: 0.68) {
+@media (min-height: 820px) {
+  .login-page-root .login-dashboard-preview {
+    max-height: 445px;
+  }
+
   .login-page-root .login-preview-scale {
-    transform: scale(0.72);
-    transform-origin: top left;
-    width: 138.8%;
+    zoom: 0.68;
   }
 }
 
