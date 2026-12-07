@@ -79,10 +79,13 @@ export default function Login() {
   const [otp, setOtp] = useState('')
   const [resetToken, setResetToken] = useState('')
   const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [showNewPassword, setShowNewPassword] = useState(false)
   const [countdown, setCountdown] = useState(0)
   const [lockSeconds, setLockSeconds] = useState(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
   const [activeModal, setActiveModal] = useState(null) // 'privacy' | 'support' | null
   const navigate = useNavigate()
   const location = useLocation()
@@ -99,8 +102,21 @@ export default function Login() {
 
   useEffect(() => {
     setError('')
+    setNotice('')
     setBusy(false)
   }, [location.key])
+
+  function returnToSignIn(keepNotice = '') {
+    setError('')
+    setNotice(keepNotice)
+    setOtp('')
+    setResetToken('')
+    setNewPassword('')
+    setConfirmPassword('')
+    setShowNewPassword(false)
+    setCountdown(0)
+    setRecoveryStep(0)
+  }
 
   useEffect(() => {
     const handleKeyDown = (e) => {
@@ -114,7 +130,9 @@ export default function Login() {
 
   async function submit(event) {
     event.preventDefault()
+    if (busy) return
     setError('')
+    setNotice('')
     const cleanIdentity = identity.trim()
     const cleanPassword = password.trim()
     if (!cleanIdentity || !cleanPassword) {
@@ -142,10 +160,16 @@ export default function Login() {
 
   async function requestRecovery(event) {
     event.preventDefault()
+    if (busy) return
     setError('')
+    setNotice('')
     const cleanEmail = recoveryEmail.trim()
     if (!cleanEmail) {
       setError('Enter your registered email address.')
+      return
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setError('Enter a valid email address.')
       return
     }
     setBusy(true)
@@ -154,7 +178,7 @@ export default function Login() {
       const { data } = await api.post('/auth/recovery/request', { email: cleanEmail })
       setRecoveryStep(2)
       setCountdown(60)
-      setError(data.message)
+      setNotice(data.message || 'If this email belongs to an active account and delivery is available, recovery instructions may arrive.')
     } catch (err) {
       setError(getErrorMessage(err))
     } finally {
@@ -164,10 +188,12 @@ export default function Login() {
 
   async function verifyOTP(event) {
     event.preventDefault()
+    if (busy) return
     setError('')
+    setNotice('')
     const cleanOtp = otp.trim()
-    if (!cleanOtp || cleanOtp.length !== 6) {
-      setError('Enter the 6-digit code received.')
+    if (!/^\d{6}$/.test(cleanOtp)) {
+      setError('Enter the 6-digit numeric code received.')
       return
     }
     setBusy(true)
@@ -177,6 +203,7 @@ export default function Login() {
       setResetToken(data.reset_token)
       setRecoveryStep(3)
       setError('')
+      setNotice('')
     } catch (err) {
       setError(getErrorMessage(err))
     } finally {
@@ -186,9 +213,22 @@ export default function Login() {
 
   async function performReset(event) {
     event.preventDefault()
+    if (busy) return
     setError('')
-    if (newPassword.length < 8) {
-      setError('New password must be at least 8 characters long.')
+    setNotice('')
+    if (
+      newPassword.length < 12 ||
+      newPassword.length > 128 ||
+      !/[A-Z]/.test(newPassword) ||
+      !/[a-z]/.test(newPassword) ||
+      !/[0-9]/.test(newPassword) ||
+      !/[^A-Za-z0-9]/.test(newPassword)
+    ) {
+      setError('Password must be 12–128 characters with uppercase, lowercase, number, and symbol.')
+      return
+    }
+    if (newPassword !== confirmPassword) {
+      setError('Passwords do not match.')
       return
     }
     setBusy(true)
@@ -199,8 +239,7 @@ export default function Login() {
         reset_token: resetToken,
         new_password: newPassword,
       })
-      setRecoveryStep(0)
-      setError('Password successfully reset. You can now sign in with your new password.')
+      returnToSignIn('Password successfully reset. You can now sign in with your new password.')
     } catch (err) {
       setError(getErrorMessage(err))
     } finally {
@@ -264,21 +303,24 @@ export default function Login() {
               </p>
             </div>
 
-            {/* Inline Alert / Error Notice */}
+            {/* Inline Success / Informational Notice */}
+            {notice && (
+              <div
+                role="status"
+                className="p-3.5 mb-5 rounded-xl text-xs font-medium flex items-start gap-2.5 bg-emerald-50 text-emerald-800 border border-emerald-200"
+              >
+                <Icon name="checkCircle" size={16} className="shrink-0 mt-0.5 text-current" />
+                <span className="leading-snug">{notice}</span>
+              </div>
+            )}
+
+            {/* Inline Error Alert */}
             {error && (
               <div
                 role="alert"
-                className={`p-3.5 mb-5 rounded-xl text-xs font-medium flex items-start gap-2.5 ${
-                  error.toLowerCase().includes('success')
-                    ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                    : 'bg-rose-50 text-rose-800 border border-rose-200'
-                }`}
+                className="p-3.5 mb-5 rounded-xl text-xs font-medium flex items-start gap-2.5 bg-rose-50 text-rose-800 border border-rose-200"
               >
-                <Icon
-                  name={error.toLowerCase().includes('success') ? 'checkCircle' : 'alertCircle'}
-                  size={16}
-                  className="shrink-0 mt-0.5 text-current"
-                />
+                <Icon name="alertCircle" size={16} className="shrink-0 mt-0.5 text-current" />
                 <span className="leading-snug">{error}</span>
               </div>
             )}
@@ -318,6 +360,11 @@ export default function Login() {
                       type="button"
                       onClick={() => {
                         setError('')
+                        setNotice('')
+                        const trimmed = identity.trim()
+                        if (!recoveryEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
+                          setRecoveryEmail(trimmed)
+                        }
                         setRecoveryStep(1)
                         ensureCsrf(true)
                       }}
@@ -386,7 +433,7 @@ export default function Login() {
 
             {/* Form Step 1: Request Password Recovery */}
             {recoveryStep === 1 && (
-              <form onSubmit={requestRecovery} className="space-y-4">
+              <form onSubmit={requestRecovery} className="space-y-4" noValidate>
                 <div>
                   <label htmlFor="recovery-email" className="block text-xs font-semibold text-slate-700 mb-1.5">
                     Registered Email Address
@@ -419,10 +466,7 @@ export default function Login() {
 
                 <button
                   type="button"
-                  onClick={() => {
-                    setError('')
-                    setRecoveryStep(0)
-                  }}
+                  onClick={() => returnToSignIn()}
                   className="w-full py-2 text-xs font-semibold text-slate-500 hover:text-slate-800 transition-colors"
                 >
                   ← Back to Sign In
@@ -432,7 +476,7 @@ export default function Login() {
 
             {/* Form Step 2: Verify Recovery OTP */}
             {recoveryStep === 2 && (
-              <form onSubmit={verifyOTP} className="space-y-4">
+              <form onSubmit={verifyOTP} className="space-y-4" noValidate>
                 <div>
                   <label htmlFor="recovery-otp" className="block text-xs font-semibold text-slate-700 mb-1.5">
                     6-Digit Verification Code
@@ -440,11 +484,13 @@ export default function Login() {
                   <input
                     id="recovery-otp"
                     type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]{6}"
                     required
                     autoFocus
                     maxLength={6}
                     value={otp}
-                    onChange={(e) => setOtp(e.target.value)}
+                    onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
                     placeholder="123456"
                     disabled={busy}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/20 text-slate-900 text-center font-mono tracking-widest text-lg outline-none bg-white"
@@ -462,10 +508,7 @@ export default function Login() {
                 <div className="flex items-center justify-between text-xs text-slate-500 pt-1">
                   <button
                     type="button"
-                    onClick={() => {
-                      setError('')
-                      setRecoveryStep(0)
-                    }}
+                    onClick={() => returnToSignIn()}
                     className="hover:text-slate-800"
                   >
                     ← Back to Sign In
@@ -473,7 +516,7 @@ export default function Login() {
                   {countdown > 0 ? (
                     <span>Resend in {countdown}s</span>
                   ) : (
-                    <button type="button" onClick={requestRecovery} className="text-indigo-600 font-semibold hover:underline">
+                    <button type="button" onClick={requestRecovery} disabled={busy} className="text-indigo-600 font-semibold hover:underline disabled:opacity-50">
                       Resend Code
                     </button>
                   )}
@@ -483,7 +526,7 @@ export default function Login() {
 
             {/* Form Step 3: Set New Password */}
             {recoveryStep === 3 && (
-              <form onSubmit={performReset} className="space-y-4">
+              <form onSubmit={performReset} className="space-y-4" noValidate>
                 <div>
                   <label htmlFor="recovery-new-password" className="block text-xs font-semibold text-slate-700 mb-1.5">
                     New Strong Password
@@ -494,12 +537,44 @@ export default function Login() {
                     </div>
                     <input
                       id="recovery-new-password"
-                      type="password"
+                      type={showNewPassword ? 'text' : 'password'}
                       required
                       autoFocus
+                      autoComplete="new-password"
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
-                      placeholder="At least 8 characters"
+                      placeholder="12+ chars (upper, lower, number, symbol)"
+                      disabled={busy}
+                      className="w-full pl-10 pr-11 py-2.5 rounded-xl border border-slate-300 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/20 text-slate-900 text-sm outline-none bg-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowNewPassword(!showNewPassword)}
+                      className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-400 hover:text-slate-600 focus:outline-none"
+                      title={showNewPassword ? 'Hide password' : 'Show password'}
+                      aria-label={showNewPassword ? 'Hide new password' : 'Show new password'}
+                    >
+                      <Icon name={showNewPassword ? 'eyeOff' : 'eye'} size={17} />
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="recovery-confirm-password" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    Confirm New Password
+                  </label>
+                  <div className="relative">
+                    <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+                      <Icon name="lock" size={17} />
+                    </div>
+                    <input
+                      id="recovery-confirm-password"
+                      type={showNewPassword ? 'text' : 'password'}
+                      required
+                      autoComplete="new-password"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="Re-enter new password"
                       disabled={busy}
                       className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-300 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/20 text-slate-900 text-sm outline-none bg-white"
                     />
@@ -516,10 +591,7 @@ export default function Login() {
 
                 <button
                   type="button"
-                  onClick={() => {
-                    setError('')
-                    setRecoveryStep(0)
-                  }}
+                  onClick={() => returnToSignIn()}
                   className="w-full py-2 text-xs font-semibold text-slate-500 hover:text-slate-800 transition-colors"
                 >
                   ← Back to Sign In
