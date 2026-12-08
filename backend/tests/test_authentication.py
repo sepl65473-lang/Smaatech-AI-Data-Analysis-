@@ -145,3 +145,81 @@ def test_recovery_delivery_failure_does_not_confirm_account_existence(client, mo
     unknown = client.post("/api/auth/recovery/request", json={"email": "missing@example.test"})
     assert known.status_code == unknown.status_code == 200
     assert known.json() == unknown.json()
+
+
+def test_expired_and_invalid_otp_are_rejected(client, monkeypatch):
+    client.post("/api/auth/logout")
+    monkeypatch.setenv("SMTP_HOST", "smtp.example.test")
+    monkeypatch.setenv("SMTP_FROM_EMAIL", "noreply@example.test")
+    monkeypatch.setattr(auth, "_send_otp", lambda email, otp: setattr(auth, "_test_otp", otp) or True)
+    assert client.post("/api/auth/recovery/request", json={"email": ADMIN_EMAIL}).status_code == 200
+    otp = auth._test_otp
+    assert client.post("/api/auth/recovery/verify", json={"email": ADMIN_EMAIL, "otp": "000000"}).status_code == 400
+    def expire(db):
+        db["recovery"][ADMIN_EMAIL]["expires_at"] = 1.0
+    auth_store.update(expire)
+    assert client.post("/api/auth/recovery/verify", json={"email": ADMIN_EMAIL, "otp": otp}).status_code == 400
+
+
+def test_get_client_ip_hardening(monkeypatch):
+    from starlette.requests import Request
+
+    def make_request(headers=None, client_host="10.0.0.5"):
+        raw_headers = [(k.lower().encode(), v.encode()) for k, v in (headers or {}).items()]
+        scope = {
+            "type": "http",
+            "method": "POST",
+            "path": "/api/auth/recovery/request",
+            "headers": raw_headers,
+            "client": (client_host, 12345) if client_host else None,
+        }
+        return Request(scope)
+
+    # 1. Valid trusted CF-Connecting-IP
+    assert auth._get_client_ip(make_request({"CF-Connecting-IP": "203.0.113.10"})) == "203.0.113.10"
+
+    # 2. Spoofed X-Forwarded-For with trusted CF-Connecting-IP present -> CF wins
+    req_spoof = make_request({
+        "X-Forwarded-For": "198.51.100.99, 203.0.113.10",
+        "CF-Connecting-IP": "203.0.113.10",
+    })
+    assert auth._get_client_ip(req_spoof) == "203.0.113.10"
+
+    # 3. Missing Cloudflare header -> ignores untrusted XFF/X-Real-IP/True-Client-IP, falls back to peer IP
+    assert auth._get_client_ip(make_request({"X-Forwarded-For": "198.51.100.42, 10.0.0.1"}, client_host="10.0.0.5")) == "10.0.0.5"
+    assert auth._get_client_ip(make_request({"X-Real-IP": "198.51.100.77"}, client_host="10.0.0.5")) == "10.0.0.5"
+    assert auth._get_client_ip(make_request({"True-Client-IP": "198.51.100.88"}, client_host="10.0.0.5")) == "10.0.0.5"
+
+    # 4. Malformed IP headers safely ignored -> falls back to peer client host
+    req_malformed = make_request({
+        "CF-Connecting-IP": "not-an-ip",
+        "X-Forwarded-For": "bad_ip, 999.999.999.999",
+        "X-Real-IP": "127.0.0.1;drop",
+    }, client_host="127.0.0.1")
+    assert auth._get_client_ip(req_malformed) == "127.0.0.1"
+
+    # 5. Local development fallback without headers
+    assert auth._get_client_ip(make_request({}, client_host="127.0.0.1")) == "127.0.0.1"
+    assert auth._get_client_ip(make_request({}, client_host=None)) == "unknown"
+
+
+def test_recovery_rate_limit_ignores_spoofed_xff_when_cf_ip_present(client, monkeypatch):
+    client.post("/api/auth/logout")
+    monkeypatch.setenv("SMTP_HOST", "smtp.example.test")
+    monkeypatch.setenv("SMTP_FROM_EMAIL", "noreply@example.test")
+    monkeypatch.setattr(auth, "_send_otp", lambda email, otp: True)
+
+    for i in range(10):
+        res = client.post(
+            "/api/auth/recovery/request",
+            json={"email": f"missing{i}@example.test"},
+            headers={"CF-Connecting-IP": "203.0.113.55", "X-Forwarded-For": f"198.51.100.{i + 1}"},
+        )
+        assert res.status_code == 200
+
+    blocked = client.post(
+        "/api/auth/recovery/request",
+        json={"email": "missing_over@example.test"},
+        headers={"CF-Connecting-IP": "203.0.113.55", "X-Forwarded-For": "198.51.100.250"},
+    )
+    assert blocked.status_code == 429

@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
 import os
@@ -37,17 +38,26 @@ SESSION_COOKIE = "sepl_session"
 CSRF_COOKIE = "sepl_csrf"
 
 
+def _valid_ip(candidate: str | None) -> str | None:
+    if not candidate:
+        return None
+    raw = candidate.strip()
+    if not raw:
+        return None
+    try:
+        return str(ipaddress.ip_address(raw))
+    except ValueError:
+        return None
+
+
 def _get_client_ip(request: Request) -> str:
-    """Extract client IP through reverse proxies (Render, Cloudflare, Vercel)."""
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        client_ip = forwarded.split(",")[0].strip()
-        if client_ip:
-            return client_ip
-    real_ip = request.headers.get("x-real-ip")
-    if real_ip:
-        return real_ip.strip()
-    return request.client.host if request.client else "unknown"
+    """Extract and validate client IP, trusting only Cloudflare's CF-Connecting-IP or the peer socket."""
+    cf_ip = _valid_ip(request.headers.get("cf-connecting-ip"))
+    if cf_ip:
+        return cf_ip
+
+    peer = request.client.host if request.client else None
+    return _valid_ip(peer) or (peer or "unknown")
 
 
 class LoginBody(BaseModel):
@@ -591,7 +601,7 @@ async def recovery_request(body: RecoveryRequest, request: Request):
     if "@" not in email or "." not in email.rsplit("@", 1)[-1]: raise HTTPException(422, "Enter a valid email address.")
     now = time.time(); otp = f"{secrets.randbelow(1_000_000):06d}"; code_hash = _hash_password(otp)
     created = {"send": False, "key": None, "rate_limited": False}
-    ip = request.client.host if request.client else "unknown"
+    ip = _get_client_ip(request)
     def change(db):
         ip_limits = db.setdefault("recovery_ip", {})
         ip_record = ip_limits.get(ip, {"count": 0, "window": now})
