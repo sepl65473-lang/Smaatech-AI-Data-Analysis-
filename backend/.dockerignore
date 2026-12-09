@@ -1,0 +1,27 @@
+# Secrets and environment files
+.env
+.env.*
+
+# Local session and auth store data (never bake into image)
+app/session/data/
+app/session/data/**
+
+# Python caches and build artifacts
+__pycache__/
+**/__pycache__/
+.pytest_cache/
+*.pyc
+*.pyo
+*.pyd
+*.egg-info/
+
+# Logs and temporary/working files
+*.log
+*.tmp
+*.bak
+.recalc_work/
+backups/
+
+# VCS and test suites
+.git/
+tests/

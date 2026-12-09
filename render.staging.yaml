@@ -1,0 +1,41 @@
+services:
+  - type: web
+    name: smaatech-ai-data-analysis-api-staging
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeploy: false
+    envVars:
+      - key: AUTH_REQUIRED
+        value: "true"
+      - key: AUTH_COOKIE_SECURE
+        value: "true"
+      - key: AUTH_COOKIE_SAMESITE
+        value: "none"
+      - key: MONGODB_DB_NAME
+        value: "ai_data_analysis"
+      - key: GROQ_MODEL
+        value: "llama-3.3-70b-versatile"
+      - key: SESSION_TTL_MINUTES
+        value: "60"
+      - key: MAX_UPLOAD_SIZE_MB
+        value: "10"
+      - key: MAX_OCR_PAGES
+        value: "20"
+      - key: OCR_DPI
+        value: "200"
+      - key: OCR_PAGE_TIMEOUT_SEC
+        value: "25"
+      - key: MONGODB_URI
+        sync: false
+      - key: AUTH_ADMIN_EMAIL
+        sync: false
+      - key: AUTH_ADMIN_PASSWORD
+        sync: false
+      - key: FRONTEND_ORIGIN
+        sync: false
+      - key: EXTRA_CORS_ORIGINS
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
