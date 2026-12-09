@@ -161,62 +161,82 @@ def _decode_csv_bytes(file_bytes: bytes) -> str:
     return file_bytes.decode("latin-1")  # never fails
 
 
+def _detect_csv_delimiter(text: str) -> str:
+    """Detect the most likely delimiter across comma, semicolon, tab, and pipe."""
+    sample_lines = [line for line in text.splitlines()[:25] if line.strip()]
+    if not sample_lines:
+        return ","
+    sample = "\n".join(sample_lines)
+    try:
+        dialect = csv.Sniffer().sniff(sample, delimiters=",;\t|")
+        if dialect.delimiter in (",", ";", "\t", "|"):
+            return dialect.delimiter
+    except csv.Error:
+        pass
+    counts = {
+        sep: sum(line.count(sep) for line in sample_lines)
+        for sep in (",", ";", "\t", "|")
+    }
+    best = max(counts, key=counts.get)
+    return best if counts[best] > 0 else ","
+
+
 def _read_csv_robust(file_bytes: bytes) -> pd.DataFrame:
     """
     Read a CSV into a string DataFrame.
 
-    Handles exports that have a metadata preamble (title, key/value lines)
-    before the real table: if a plain parse fails, the header is taken to be
-    the first line whose field count matches the most common field count,
-    and malformed rows are skipped.
+    Handles UTF-8/UTF-16/latin-1 encodings, non-comma delimiters (; , tab , |),
+    and metadata preambles before the real table.
     """
     text = _decode_csv_bytes(file_bytes)
+    if not text.strip():
+        raise ValueError("The CSV file is empty.")
 
-    try:
-        df = pd.read_csv(io.StringIO(text), dtype=str, skip_blank_lines=True)
-        if not _looks_like_preamble(df):
-            return df
-    except pd.errors.EmptyDataError as exc:
-        raise ValueError("The CSV file is empty.") from exc
-    except pd.errors.ParserError:
-        pass
+    delim = _detect_csv_delimiter(text)
+    for sep in dict.fromkeys([",", delim]):
+        try:
+            df = pd.read_csv(io.StringIO(text), sep=sep, dtype=str, skip_blank_lines=True)
+            if not _looks_like_preamble(df):
+                return df
+        except pd.errors.EmptyDataError as exc:
+            raise ValueError("The CSV file is empty.") from exc
+        except pd.errors.ParserError:
+            pass
 
-    return _table_from_rows(list(csv.reader(io.StringIO(text))))
+    rows = list(csv.reader(io.StringIO(text), delimiter=delim))
+    return _table_from_rows(rows)
 
 
 def _read_excel_robust(file_bytes: bytes) -> pd.DataFrame:
     """Read an Excel file, intelligently selecting the best sheet and skipping title rows."""
     try:
         sheets = pd.read_excel(io.BytesIO(file_bytes), dtype=str, sheet_name=None)
-        if not sheets:
-            raise ValueError("Excel file contains no sheets.")
-        
-        # Pick the sheet with the most non-empty rows
-        best_sheet_name = None
-        best_df = None
-        max_rows = -1
-        for sname, sdf in sheets.items():
-            clean_s = sdf.dropna(how="all").dropna(axis=1, how="all")
-            if len(clean_s) > max_rows:
-                max_rows = len(clean_s)
-                best_sheet_name = sname
-                best_df = sdf
-                
-        df = best_df if best_df is not None else next(iter(sheets.values()))
-        if not _looks_like_preamble(df):
-            return df
-        
-        raw = pd.read_excel(io.BytesIO(file_bytes), dtype=str, header=None, sheet_name=best_sheet_name)
-        return _table_from_rows(raw.where(raw.notna(), "").values.tolist())
     except Exception as exc:
-        try:
-            df = pd.read_excel(io.BytesIO(file_bytes), dtype=str)
-            if not _looks_like_preamble(df):
-                return df
-            raw = pd.read_excel(io.BytesIO(file_bytes), dtype=str, header=None)
-            return _table_from_rows(raw.where(raw.notna(), "").values.tolist())
-        except Exception:
-            raise ValueError(f"Could not parse XLSX: {exc}") from exc
+        msg = str(exc).lower()
+        if "encrypt" in msg or "password" in msg:
+            raise ValueError("This Excel file is password-protected or encrypted. Please unlock it before uploading.") from exc
+        raise ValueError(f"Could not parse Excel file (it may be corrupted or unsupported): {exc}") from exc
+
+    if not sheets:
+        raise ValueError("Excel file contains no sheets.")
+
+    # Pick the sheet with the most non-empty rows
+    best_sheet_name = None
+    best_df = None
+    max_rows = -1
+    for sname, sdf in sheets.items():
+        clean_s = sdf.dropna(how="all").dropna(axis=1, how="all")
+        if len(clean_s) > max_rows:
+            max_rows = len(clean_s)
+            best_sheet_name = sname
+            best_df = sdf
+
+    df = best_df if best_df is not None else next(iter(sheets.values()))
+    if not _looks_like_preamble(df):
+        return df
+
+    raw = pd.read_excel(io.BytesIO(file_bytes), dtype=str, header=None, sheet_name=best_sheet_name)
+    return _table_from_rows(raw.where(raw.notna(), "").values.tolist())
 
 
 def _looks_like_preamble(df: pd.DataFrame) -> bool:
@@ -351,25 +371,193 @@ _AMOUNT_PATTERN = re.compile(
 )
 
 
+def _ocr_pdf_pages_text(file_bytes: bytes) -> list[str]:
+    """Best-effort per-page OCR text extraction for scanned PDFs using ocr_engine."""
+    try:
+        from app.services.ocr_engine import extract_document_text
+        res = extract_document_text(file_bytes, "document.pdf")
+        pages = res.get("pages") or []
+        return [str(p.get("text") or "") for p in pages]
+    except Exception:
+        return []
+
+
+def _parse_aligned_text_rows(text: str) -> list[list[str]]:
+    """Split whitespace-aligned or tab-delimited text lines into candidate table rows."""
+    rows: list[list[str]] = []
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        parts = [p.strip() for p in re.split(r"\s{2,}|\t|\s*\|\s*", line) if p.strip()]
+        if len(parts) >= 2:
+            rows.append(parts)
+    return rows
+
+
+def _has_merged_debit_credit_header(cols: list[str]) -> bool:
+    """True if any single column header contains both debit and credit keywords (merged column)."""
+    for col in cols:
+        norm = _normalise_col(col)
+        has_debit = any(_normalise_col(c) in norm for c in _DEBIT_COLS if len(_normalise_col(c)) >= 5)
+        has_credit = any(_normalise_col(c) in norm for c in _CREDIT_COLS if len(_normalise_col(c)) >= 5)
+        if has_debit and has_credit:
+            return True
+    return False
+
+
+def _extract_borderless_table_by_words(
+    page, prev_header_spec: Optional[dict] = None
+) -> tuple[list[list[str]], Optional[dict]]:
+    """
+    Reconstruct borderless PDF table rows using word X-coordinates and header column
+    boundaries so empty cells (e.g., empty Withdrawal on a Deposit row) never shift
+    values into the wrong column.
+    """
+    words = page.extract_words() or []
+    if not words:
+        return [], prev_header_spec
+
+    # 1. Group words into visual lines by vertical 'top' coordinate
+    words_sorted = sorted(words, key=lambda w: (round(w["top"], 1), w["x0"]))
+    lines: list[list[dict]] = []
+    for w in words_sorted:
+        if not lines or abs(w["top"] - lines[-1][0]["top"]) > 3.5:
+            lines.append([w])
+        else:
+            lines[-1].append(w)
+
+    # 2. Merge words on each line into column tokens when horizontal gap <= 6pt
+    token_lines: list[list[dict]] = []
+    for line in lines:
+        line.sort(key=lambda w: w["x0"])
+        tokens: list[dict] = []
+        for w in line:
+            if tokens and (w["x0"] - tokens[-1]["x1"]) <= 6.0:
+                tokens[-1]["text"] = f"{tokens[-1]['text']} {w['text']}"
+                tokens[-1]["x1"] = max(tokens[-1]["x1"], w["x1"])
+            else:
+                tokens.append({
+                    "text": w["text"],
+                    "x0": float(w["x0"]),
+                    "x1": float(w["x1"]),
+                })
+        token_lines.append(tokens)
+
+    # 3. Locate header line and compute midpoint column boundaries
+    header_idx = -1
+    header_spec = None
+    for i, tline in enumerate(token_lines):
+        cells = [t["text"].strip() for t in tline]
+        if any(_DATE_PATTERN.fullmatch(c) for c in cells):
+            break
+        m = _map_columns(cells)
+        if m["date"] and (m["amount"] or m["debit"] or m["credit"]) and not _has_merged_debit_credit_header(cells):
+            header_idx = i
+            bounds: list[tuple[float, float]] = []
+            for k in range(len(tline)):
+                left = float("-inf") if k == 0 else (tline[k - 1]["x1"] + tline[k]["x0"]) / 2.0
+                right = float("inf") if k == len(tline) - 1 else (tline[k]["x1"] + tline[k + 1]["x0"]) / 2.0
+                bounds.append((left, right))
+            header_spec = {"cols": cells, "bounds": bounds}
+            break
+
+    if header_spec is None:
+        if prev_header_spec is None:
+            return [], None
+        header_spec = prev_header_spec
+        start_idx = 0
+    else:
+        start_idx = header_idx + 1
+
+    cols = header_spec["cols"]
+    bounds = header_spec["bounds"]
+    table_rows: list[list[str]] = [cols]
+
+    # 4. Assign each token on subsequent lines to its column by horizontal midpoint
+    for tline in token_lines[start_idx:]:
+        row_cells = [""] * len(cols)
+        for tok in tline:
+            cx = (tok["x0"] + tok["x1"]) / 2.0
+            assigned = None
+            for k, (left, right) in enumerate(bounds):
+                if left <= cx <= right:
+                    assigned = k
+                    break
+            if assigned is None:
+                # Fallback to nearest column center
+                assigned = min(
+                    range(len(bounds)),
+                    key=lambda k: min(abs(cx - bounds[k][0]), abs(cx - bounds[k][1])),
+                )
+            row_cells[assigned] = (
+                f"{row_cells[assigned]} {tok['text']}".strip()
+                if row_cells[assigned]
+                else tok["text"].strip()
+            )
+        if any(row_cells):
+            table_rows.append(row_cells)
+
+    return (table_rows if len(table_rows) > 1 else []), header_spec
+
+
 def _extract_pdf(file_bytes: bytes) -> list[dict]:
     """
     Extract transactions from a bank statement PDF using pdfplumber.
-    Tries table extraction first; falls back to line-by-line regex parsing.
+    Tries structured table extraction (ruling lines first), then X-coordinate
+    word alignment for borderless tables (preventing empty-cell column shifts),
+    then line-by-line regex parsing, and finally OCR for scanned pages.
     """
     rows: list[dict] = []
     header: Optional[list[str]] = None
+    borderless_spec: Optional[dict] = None
+    scanned_page_indices: list[int] = []
 
-    with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
-        for page in pdf.pages:
-            # Attempt structured table extraction
-            page_rows: list[dict] = []
-            for table in page.extract_tables():
-                extracted, header = _parse_pdf_table(table, header)
-                page_rows.extend(extracted)
-            if not page_rows:
-                # Fall back to text-line heuristics
-                page_rows = _parse_pdf_text_lines(page.extract_text() or "")
-            rows.extend(page_rows)
+    try:
+        with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
+            for idx, page in enumerate(pdf.pages):
+                page_rows: list[dict] = []
+                for table in (page.extract_tables() or []):
+                    extracted, header = _parse_pdf_table(table, header)
+                    page_rows.extend(extracted)
+
+                if not page_rows:
+                    # X-coordinate column alignment for borderless tables (preserves empty cells)
+                    coord_table, borderless_spec = _extract_borderless_table_by_words(page, borderless_spec)
+                    if coord_table:
+                        extracted, header = _parse_pdf_table(coord_table, header)
+                        page_rows.extend(extracted)
+
+                if not page_rows:
+                    # Fallback for borderless PDF tables using pdfplumber text strategy
+                    # (only when debit & credit headers were not merged into one cell)
+                    text_tables = page.extract_tables({"vertical_strategy": "text", "horizontal_strategy": "text"}) or []
+                    for table in text_tables:
+                        if table and _has_merged_debit_credit_header([str(c or "") for c in table[0]]):
+                            continue
+                        extracted, header = _parse_pdf_table(table, header)
+                        page_rows.extend(extracted)
+
+                if not page_rows:
+                    native_text = (page.extract_text() or "").strip()
+                    if native_text:
+                        page_rows = _parse_pdf_text_lines(native_text)
+                    else:
+                        scanned_page_indices.append(idx)
+
+                rows.extend(page_rows)
+    except Exception as exc:
+        msg = str(exc).lower()
+        if "password" in msg or "encrypt" in msg:
+            raise ValueError("This PDF is password-protected or encrypted. Please unlock it before uploading.") from exc
+        raise ValueError(f"Could not read PDF file (it may be corrupted): {exc}") from exc
+
+    # OCR fallback for scanned pages (or mixed digital + scanned PDFs)
+    if scanned_page_indices:
+        ocr_pages = _ocr_pdf_pages_text(file_bytes)
+        for idx in scanned_page_indices:
+            if idx < len(ocr_pages) and ocr_pages[idx].strip():
+                rows.extend(_parse_pdf_text_lines(ocr_pages[idx]))
 
     if not rows:
         raise ValueError(
@@ -381,28 +569,66 @@ def _extract_pdf(file_bytes: bytes) -> list[dict]:
 
 
 def _extract_pdf_tables(file_bytes: bytes) -> pd.DataFrame:
-    """Return the widest table layout in a PDF (all tables of that width stacked) as a DataFrame."""
+    """
+    Extract the primary table from a PDF with multi-strategy fallbacks:
+    1. Default ruling-line tables (filtering out 1-column decorative boxes)
+    2. Borderless text-strategy tables
+    3. Whitespace/pipe/tab-aligned text lines
+    4. OCR fallback for scanned PDFs
+    """
     tables: list[list[list]] = []
+    text_tables: list[list[list]] = []
+    all_text_chunks: list[str] = []
     has_text = False
-    with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
-        for page in pdf.pages:
-            tables.extend(t for t in page.extract_tables() if t)
-            has_text = has_text or bool((page.extract_text() or "").strip())
 
-    if not tables:
-        if not has_text:
-            raise ValueError(
-                "This PDF appears to be scanned/image-based and has no readable text. "
-                "Please upload a text-based PDF, CSV, or Excel file."
-            )
+    try:
+        with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
+            for page in pdf.pages:
+                for t in (page.extract_tables() or []):
+                    if t and any(sum(1 for c in r if c is not None and str(c).strip()) >= 2 for r in t):
+                        tables.append(t)
+                for t in (page.extract_tables({"vertical_strategy": "text", "horizontal_strategy": "text"}) or []):
+                    if t and any(sum(1 for c in r if c is not None and str(c).strip()) >= 2 for r in t):
+                        text_tables.append(t)
+                page_txt = (page.extract_text() or "").strip()
+                if page_txt:
+                    has_text = True
+                    all_text_chunks.append(page_txt)
+    except Exception as exc:
+        msg = str(exc).lower()
+        if "password" in msg or "encrypt" in msg:
+            raise ValueError("This PDF is password-protected or encrypted. Please unlock it before uploading.") from exc
+        raise ValueError(f"Could not read PDF file (it may be corrupted): {exc}") from exc
+
+    chosen = tables or text_tables
+    if chosen:
+        by_width: dict[int, list[list]] = {}
+        for t in chosen:
+            by_width.setdefault(len(t[0]), []).extend(t)
+        rows = max(by_width.values(), key=len)
+        return _table_from_rows([[c if c is not None else "" for c in r] for r in rows])
+
+    if has_text:
+        aligned = _parse_aligned_text_rows("\n".join(all_text_chunks))
+        if len(aligned) >= 2:
+            return _table_from_rows(aligned)
         raise ValueError("No tables found in the PDF. Please upload a PDF that contains a data table.")
 
-    # Tables split across pages share a column count — merge those with the most rows
-    by_width: dict[int, list[list]] = {}
-    for t in tables:
-        by_width.setdefault(len(t[0]), []).extend(t)
-    rows = max(by_width.values(), key=len)
-    return _table_from_rows([[c if c is not None else "" for c in r] for r in rows])
+    # Scanned PDF fallback via OCR
+    ocr_pages = _ocr_pdf_pages_text(file_bytes)
+    ocr_text = "\n".join(t for t in ocr_pages if t.strip())
+    if ocr_text:
+        txn_rows = _parse_pdf_text_lines(ocr_text)
+        if txn_rows:
+            return pd.DataFrame(txn_rows)
+        aligned = _parse_aligned_text_rows(ocr_text)
+        if len(aligned) >= 2:
+            return _table_from_rows(aligned)
+
+    raise ValueError(
+        "This PDF appears to be scanned/image-based and no tabular data could be extracted. "
+        "Please upload a clearer scan, text-based PDF, CSV, or Excel file."
+    )
 
 
 def _parse_pdf_table(
@@ -670,10 +896,27 @@ def extract_dataframe_multi_sheet(file_bytes: bytes, filename: str) -> dict[str,
 
     if ext in ("xlsx", "xls"):
         try:
-            sheets = pd.read_excel(io.BytesIO(file_bytes), dtype=str, sheet_name=None)
-            return sheets
+            raw_sheets = pd.read_excel(io.BytesIO(file_bytes), dtype=str, sheet_name=None)
         except Exception as exc:
-            raise ValueError(f"Could not parse XLSX: {exc}") from exc
+            msg = str(exc).lower()
+            if "encrypt" in msg or "password" in msg:
+                raise ValueError("This Excel file is password-protected or encrypted. Please unlock it before uploading.") from exc
+            raise ValueError(f"Could not parse Excel file: {exc}") from exc
+
+        cleaned_sheets: dict[str, pd.DataFrame] = {}
+        for sname, sdf in (raw_sheets or {}).items():
+            if sdf is None or sdf.dropna(how="all").empty:
+                cleaned_sheets[sname] = sdf
+                continue
+            if _looks_like_preamble(sdf):
+                try:
+                    raw = pd.read_excel(io.BytesIO(file_bytes), dtype=str, header=None, sheet_name=sname)
+                    cleaned_sheets[sname] = _table_from_rows(raw.where(raw.notna(), "").values.tolist())
+                    continue
+                except ValueError:
+                    pass
+            cleaned_sheets[sname] = sdf
+        return cleaned_sheets
     else:
         # Single sheet for non-Excel files
         df = extract_dataframe(file_bytes, filename)
